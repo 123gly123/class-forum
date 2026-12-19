@@ -30,8 +30,9 @@ function colorOf(name) {
 }
 function avatar(user, size = 40, clickable = true) {
   const name = user?.nickname || '?';
-  const id = user?.id ? ` onclick="event.stopPropagation();openUser('${js(user.id)}')" style="cursor:pointer"` : '';
-  const cls = clickable && user?.id ? 'avatar clickable' : 'avatar';
+  const canClick = clickable && !!user?.id;
+  const id = canClick ? ` onclick="event.stopPropagation();openUser('${js(user.id)}')" style="cursor:pointer"` : '';
+  const cls = canClick ? 'avatar clickable' : 'avatar';
   if (user?.avatar) return `<img class="${cls}" style="width:${size}px;height:${size}px"${id} src="${esc(user.avatar)}" alt="">`;
   return `<span class="${cls}" style="width:${size}px;height:${size}px;background:${colorOf(name)}"${id}>${esc(name.slice(0, 1))}</span>`;
 }
@@ -95,6 +96,7 @@ async function render() {
     if (state.tab === 'post') return renderCompose();
     if (state.tab === 'messages') return renderMessages();
     if (state.tab === 'profile') return renderProfile();
+    if (state.tab === 'help') return renderHelp();
   } catch (e) {
     main.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn" onclick="render()">重试</button></div>`;
   }
@@ -383,7 +385,11 @@ async function renderMessages() {
   };
   $('#main').innerHTML = `
     <div class="page-head"><h1>消息</h1>
-      ${isAdmin ? '<button class="btn" onclick="showAdminTools()">管理员工具</button>' : ''}</div>
+      <div style="display:flex;gap:8px">
+        ${me && !me.gold ? '<button class="btn" onclick="showGoldApply()">申请金标认证</button>' : ''}
+        ${isAdmin ? `<button class="btn" onclick="showAdminTools()">管理员工具</button>` : ''}
+      </div></div>
+    <div class="notice-bar">💬 想获得金标认证？在下方或"消息"页点「申请金标认证」，按内置模板填写后@管理员，审核通过即可。详见顶部「说明」。</div>
     ${notifications.length ? notifications.map((n) => `
       <div class="card notif-item ${n.is_read ? '' : 'unread'}" ${n.target_type === 'discussion' ? `onclick="openPost('${esc(n.target_id)}')" style="cursor:pointer"` : ''}>
         ${avatar(n.actor, 40)}
@@ -391,6 +397,48 @@ async function renderMessages() {
       </div>`).join('') : '<div class="empty">还没有消息</div>'}`;
 }
 function approveFromNotif() { go('messages'); setTimeout(showAdminTools, 100); }
+
+// ---------- 使用说明 + 金标模板 ----------
+const GOLD_TEMPLATE = (id, nickname) =>
+  `@管理员，我要申请金标认证。\n我的 ID：${id}\n我的名称：${nickname}\n金标内容：（在这里写你想展示的头衔，例如：万维局浏览器作者）\n\n说明：提交后管理员会在消息里收到申请，审核通过后你的名字旁会显示金色 V 标志和金标内容。一旦认证通过，金标内容不可再修改，请确认后再提交。`;
+
+function renderHelp() {
+  const tpl = GOLD_TEMPLATE(me?.id || '你的ID', me?.nickname || '你的名称');
+  $('#main').innerHTML = `
+    <div class="page-head"><h1>使用说明</h1></div>
+    <div class="card help-card">
+      <h3>班级论坛使用说明</h3>
+      <p>这是一个只属于我们班的小论坛。<b>所有内容都存在自己的服务器里，不会放到 GitHub 公开区。</b></p>
+      <ul class="help-list">
+        <li><b>发帖 / 评论</b>：顶部「发帖」发新帖；帖子详情里可评论、可点「回复」进行楼中楼对话，正文里输入 <span class="at">@昵称</span> 可以提醒对方。</li>
+        <li><b>头像</b>：「我的 → 编辑资料」里更换头像；点别人的头像可进入 TA 的主页。</li>
+        <li><b>点赞 / 关注 / 置顶</b>：爱心点赞、关注发帖人；管理员可置顶帖子和评论。</li>
+        <li><b>消息</b>：有人赞你、评论你、回复你、@你、关注你，或管理员发消息给你，都会显示在「消息」里。</li>
+        <li><b>管理员</b>：名字旁有醒目的橙红「管理员」标识，可用「管理员工具」给任意用户发消息、审核金标申请。</li>
+      </ul>
+    </div>
+    <div class="card help-card">
+      <h3>✦ 金标认证说明</h3>
+      <p>金标认证会在你的名字旁显示一个<b>金色 V</b> 和你自定义的头衔文字（例如「万维局浏览器作者」）。只有管理员能审核通过。</p>
+      <p class="warn">⚠️ 一旦认证通过，金标内容将无法修改，请确认后再提交。</p>
+      <h4>申请模板（点「复制模板」或「一键填入」）</h4>
+      <pre class="tpl-box" id="tplBox">${esc(tpl)}</pre>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn" onclick="copyTemplate()">复制模板</button>
+        <button class="btn primary" onclick="fillTemplate()">一键填入并申请</button>
+      </div>
+    </div>`;
+}
+function copyTemplate() {
+  const text = GOLD_TEMPLATE(me?.id || '', me?.nickname || '');
+  navigator.clipboard?.writeText(text).then(() => alert('模板已复制')).catch(() => alert('复制失败，请长按选择文字'));
+}
+function fillTemplate() {
+  if (!requireLogin()) return;
+  if (me.gold) return alert('你已认证，金标内容不可修改');
+  showGoldApply();
+  setTimeout(() => { const inp = $('#goldText'); if (inp) inp.focus(); }, 50);
+}
 
 // ---------- 管理员工具（发消息 + 金标审核）----------
 async function showAdminTools() {
@@ -540,10 +588,13 @@ async function savePassword() {
 
 // ---------- 金标认证申请 ----------
 function showGoldApply() {
+  if (!requireLogin()) return;
+  if (me.gold) return alert('你已通过金标认证，内容不可修改');
   $('#modalRoot').innerHTML = `
     <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal">
       <h2>申请金标认证</h2>
-      <div class="hint" style="margin-bottom:12px">类似快手模板：@管理员，我的 ID 是 ${esc(me.id)}，名称是 ${esc(me.nickname)}，金标内容是…<br>提交后 @管理员 审核，通过后名字旁显示金色 V。<b>一旦认证，内容不可修改。</b></div>
+      <pre class="tpl-box small">${esc(GOLD_TEMPLATE(me.id, me.nickname))}</pre>
+      <div class="hint" style="margin:10px 0">提交后会自动 @管理员 审核，通过后名字旁显示金色 V。<b style="color:var(--danger)">一旦认证，内容不可修改。</b>完整说明见顶部「说明」。</div>
       <div class="field"><label>金标内容（最多 40 字，例如：万维局浏览器作者）</label>
         <input type="text" id="goldText" maxlength="40" placeholder="输入认证头衔…"></div>
       <div id="goldMsg" class="hint"></div>
