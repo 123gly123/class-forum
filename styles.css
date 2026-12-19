@@ -109,7 +109,7 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 /* ---- 头像 / 徽章 ---- */
 .avatar.clickable { cursor: pointer; transition: transform .12s, box-shadow .12s; }
 .avatar.clickable:hover { transform: scale(1.06); box-shadow: 0 0 0 2px var(--primary); }
-.badge-admin { display: inline-block; background: #2563eb; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+.badge-admin { display: inline-block; background: linear-gradient(135deg,#ff6a3d,#e11d48); color: #fff; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 5px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; box-shadow: 0 1px 4px rgba(225,29,72,.3); letter-spacing: .5px; }
 .badge-gold { display: inline-flex; align-items: center; gap: 3px; background: linear-gradient(135deg,#ffd76e,#f5a623); color: #6b4200; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 10px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
 .badge-gold i { font-style: normal; font-weight: 600; }
 .badge-gold::first-letter { font-size: 12px; }
@@ -131,6 +131,15 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 .modal select { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 15px; }
 .gold-req { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .commented { contain: content; }
+.notice-bar { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 13px; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; }
+.help-card h3 { margin: 0 0 10px; font-size: 18px; }
+.help-card h4 { margin: 16px 0 8px; font-size: 15px; }
+.help-card p { font-size: 14px; margin: 8px 0; }
+.help-list { padding-left: 20px; font-size: 14px; line-height: 1.9; }
+.help-list li { margin: 4px 0; }
+.warn { color: var(--danger); }
+.tpl-box { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.7; color: var(--text); margin: 0; user-select: text; }
+.tpl-box.small { font-size: 12px; max-height: 150px; overflow-y: auto; margin-bottom: 12px; }
 
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
