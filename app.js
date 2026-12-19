@@ -1,15 +1,17 @@
-// 班级论坛前端：纯静态，只调 Worker 接口
+// 班级论坛前端：纯静态，只调后端 API
 const API = (window.FORUM_API || '').replace(/\/$/, '');
 let token = localStorage.getItem('forum_token') || '';
-let me = null;
-let unread = 0;
-let isAdmin = false;
-let state = { tab: 'home', detail: null, profileTab: 'posts', searchQuery: '', searchTab: 'posts' };
+let me = null, unread = 0, isAdmin = false;
+let state = { tab: 'home', detail: null, userPage: null, profileTab: 'posts', searchQuery: '', searchTab: 'posts' };
 
 const $ = (s, root = document) => root.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// 用于 inline onclick 里的 JS 字符串参数（先转 JS 转义，再转 HTML 实体）
 const js = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// ---------- 提交锁：防止点一次发两次、连发几十遍 ----------
+const _busy = new Set();
+function lock(key) { if (_busy.has(key)) return false; _busy.add(key); return true; }
+function unlock(key) { _busy.delete(key); }
 
 function fmtTime(s) {
   if (!s) return '';
@@ -20,28 +22,34 @@ function fmtTime(s) {
   if (diff < 2592000) return `${Math.floor(diff / 86400)} 天前`;
   return d.toLocaleDateString('zh-CN');
 }
-
 function colorOf(name) {
   const colors = ['#2563eb', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#4f46e5'];
   let h = 0;
   for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return colors[h % colors.length];
 }
-
-function avatar(user, size = 40) {
+function avatar(user, size = 40, clickable = true) {
   const name = user?.nickname || '?';
-  if (user?.avatar) return `<img class="avatar" style="width:${size}px;height:${size}px" src="${esc(user.avatar)}" alt="">`;
-  return `<span class="avatar" style="width:${size}px;height:${size}px;background:${colorOf(name)}">${esc(name.slice(0, 1))}</span>`;
+  const id = user?.id ? ` onclick="event.stopPropagation();openUser('${js(user.id)}')" style="cursor:pointer"` : '';
+  const cls = clickable && user?.id ? 'avatar clickable' : 'avatar';
+  if (user?.avatar) return `<img class="${cls}" style="width:${size}px;height:${size}px"${id} src="${esc(user.avatar)}" alt="">`;
+  return `<span class="${cls}" style="width:${size}px;height:${size}px;background:${colorOf(name)}"${id}>${esc(name.slice(0, 1))}</span>`;
 }
-
+// 名称旁：管理员标识 + 金标 V
+function badges(user) {
+  let h = '';
+  if (user?.isAdmin) h += '<span class="badge-admin">管理员</span>';
+  if (user?.gold) h += `<span class="badge-gold" title="${esc(user.gold)}">V <i>${esc(user.gold)}</i></span>`;
+  return h;
+}
 function excerpt(text, n = 90) {
   const t = String(text || '').replace(/^\[[^\]]*\]\s*/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '[图片]').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n) + '……' : t;
 }
-
 function renderBody(text) {
-  let t = esc(text).replace(/^\[[^\]]*\]\s*/, '');
-  t = t.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy">');
+  let t = esc(text);
+  t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">');
+  t = t.replace(/(^|\s)@([A-Za-z0-9_\u4e00-\u9fa5]{1,20})/g, '$1<span class="at">@$2</span>');
   return t.replace(/\n/g, '<br>');
 }
 
@@ -58,42 +66,29 @@ async function api(path, opts = {}) {
   }
   return data;
 }
-
-function logoutLocal() {
-  token = ''; me = null; unread = 0; isAdmin = false;
-  localStorage.removeItem('forum_token');
-}
+function logoutLocal() { token = ''; me = null; unread = 0; isAdmin = false; localStorage.removeItem('forum_token'); }
 
 function renderHeader() {
   $('#userArea').innerHTML = me
-    ? `${avatar(me, 32)}<span>${esc(me.nickname)}</span>`
+    ? `${avatar(me, 32, false)}<span>${esc(me.nickname)}</span>${badges(me)}`
     : `<button class="btn-ghost" onclick="showAuth()">登录 / 注册</button>`;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === state.tab));
   const badge = $('#badge');
   badge.textContent = unread > 99 ? '99+' : unread;
   badge.hidden = unread === 0;
 }
-
-function go(tab) {
-  state.tab = tab; state.detail = null;
-  render();
-}
-
+function go(tab) { state.tab = tab; state.detail = null; state.userPage = null; render(); }
 function needLogin() {
   $('#main').innerHTML = `<div class="empty">这个功能需要先登录<br><br><button class="btn primary" onclick="showAuth()">登录 / 注册</button></div>`;
 }
-
-let pendingLike = null; // 未登录时的点赞意图，登录后自动完成
-function requireLogin() {
-  if (!me) { showAuth(); return false; }
-  return true;
-}
+function requireLogin() { if (!me) { showAuth(); return false; } return true; }
 
 async function render() {
   renderHeader();
   const main = $('#main');
   main.innerHTML = '<div class="loading">加载中…</div>';
   try {
+    if (state.userPage) return renderUserPage(state.userPage);
     if (state.detail) return renderDetail(state.detail);
     if (state.tab === 'home') return renderHome();
     if (state.tab === 'search') return renderSearch();
@@ -104,32 +99,30 @@ async function render() {
     main.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn" onclick="render()">重试</button></div>`;
   }
 }
+function postCard(p, size = 38) {
+  return `<article class="card post-card" onclick="openPost(${p.number})">
+    <div class="post-meta">
+      ${avatar(p.author, size)}
+      <div><b>${esc(p.author?.nickname || '匿名')}${badges(p.author)}</b><span>${fmtTime(p.createdAt)} · ${p.commentCount} 条评论</span></div>
+    </div>
+    <h2 class="post-title">${p.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(p.title)}</h2>
+    <p class="post-excerpt">${esc(excerpt(p.body))}</p>
+    <div class="post-foot"><span class="${p.liked ? 'liked' : ''}">${p.liked ? '♥' : '♡'} ${p.likeCount}</span><span>💬 ${p.commentCount}</span></div>
+  </article>`;
+}
 
 // ---------- 首页 ----------
 async function renderHome() {
   const { posts } = await api('/api/posts');
   $('#main').innerHTML = `
     <div class="page-head"><h1>最新帖子</h1><button class="btn primary" onclick="go('post')">发新帖</button></div>
-    ${posts.length ? posts.map((p) => `
-      <article class="card post-card" onclick="openPost(${p.number})">
-        <div class="post-meta">
-          ${avatar(p.author, 38)}
-          <div><b>${esc(p.author?.nickname || p.githubAuthor)}</b><span>${fmtTime(p.createdAt)} · ${p.commentCount} 条评论</span></div>
-        </div>
-        <h2 class="post-title">${p.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(p.title)}</h2>
-        <p class="post-excerpt">${esc(excerpt(p.body))}</p>
-        <div class="post-foot"><span class="${p.liked ? 'liked' : ''}">${p.liked ? '♥' : '♡'} ${p.likeCount}</span><span>💬 ${p.commentCount}</span></div>
-      </article>`).join('') : '<div class="empty">还没有帖子，来发第一帖吧</div>'}`;
+    ${posts.length ? posts.map((p) => postCard(p)).join('') : '<div class="empty">还没有帖子，来发第一帖吧</div>'}`;
 }
 
-// ---------- 帖子详情 ----------
-async function openPost(number) {
-  state.detail = number;
-  render();
-}
+// ---------- 帖子详情 / 评论树 ----------
+async function openPost(number) { state.detail = number; state.userPage = null; render(); }
 function buildCommentTree(comments) {
-  const map = new Map();
-  const roots = [];
+  const map = new Map(), roots = [];
   comments.forEach((c) => { c._children = []; map.set(c.nodeId, c); });
   comments.forEach((c) => {
     if (c.replyTo && map.has(c.replyTo)) map.get(c.replyTo)._children.push(c);
@@ -137,122 +130,165 @@ function buildCommentTree(comments) {
   });
   return roots;
 }
-
 function renderCommentNode(c, number, admin) {
-  const who = c.author?.nickname || c.githubAuthor || '匿名';
-  return `
-    <div class="comment-card">
-      <div class="post-meta">
-        ${avatar(c.author, 34)}
-        <div><b>${c.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(who)}</b><span>${fmtTime(c.createdAt)}${c.replyTo ? ' · 回复' : ''}</span></div>
-        <button class="btn-like ${c.liked ? 'on' : ''}" data-like-type="comment" data-like-id="${js(c.nodeId)}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">${c.liked ? '♥' : '♡'} ${c.likeCount}</button>
-        <button class="btn-ghost" onclick="showReply('${number}', '${js(c.nodeId)}', '${js(who)}')">回复</button>
-        ${admin ? `<button class="btn-ghost" onclick="doPin('comment', '${js(c.nodeId)}', ${!!c.pinned})">${c.pinned ? '取消置顶' : '置顶'}</button>` : ''}
-        ${admin || (me && c.author && me.id === c.author.id) ? `<button class="btn-ghost danger" onclick="doRemove('comment', '${js(c.nodeId)}')">删除</button>` : ''}
-      </div>
-      <div class="comment-body">${renderBody(c.body)}</div>
-      <div class="reply-slot" id="reply-${c.nodeId}"></div>
-      ${c._children.length ? `<div class="comment-children">${c._children.map((child) => renderCommentNode(child, number, admin)).join('')}</div>` : ''}
-    </div>`;
+  const who = c.author?.nickname || '匿名';
+  const canDel = admin || (me && c.author && me.id === c.author.id);
+  return `<div class="comment-card ${c.pinned ? 'pinned' : ''}">
+    <div class="post-meta">
+      ${avatar(c.author, 34)}
+      <div><b>${esc(who)}${badges(c.author)}</b><span>${fmtTime(c.createdAt)}${c.replyTo ? ' · 回复' : ''}${c.pinned ? ' · <span class="pin-tag">置顶</span>' : ''}</span></div>
+      <button class="btn-like ${c.liked ? 'on' : ''}" data-like-type="comment" data-like-id="${js(c.nodeId)}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">${c.liked ? '♥' : '♡'} ${c.likeCount}</button>
+      <button class="btn-ghost" onclick="showReply('${number}', '${js(c.nodeId)}', '${js(who)}')">回复</button>
+      ${admin ? `<button class="btn-ghost" onclick="doPin('comment', '${js(c.nodeId)}', ${!!c.pinned})">${c.pinned ? '取消置顶' : '置顶'}</button>` : ''}
+      ${canDel ? `<button class="btn-ghost danger" onclick="doRemove('comment', '${js(c.nodeId)}')">删除</button>` : ''}
+    </div>
+    <div class="comment-body">${renderBody(c.body)}</div>
+    <div class="reply-slot" id="reply-${c.nodeId}"></div>
+    ${c._children.length ? `<div class="comment-children">${c._children.map((x) => renderCommentNode(x, number, admin)).join('')}</div>` : ''}
+  </div>`;
 }
-
 async function renderDetail(number) {
   const { post, comments, following, isAdmin: admin } = await api(`/api/posts/${number}`);
   const roots = buildCommentTree(comments);
+  const canDel = admin || (me && post.author && me.id === post.author.id);
   $('#main').innerHTML = `
     <button class="back" onclick="go('home')">← 返回首页</button>
-    <article class="card">
+    <article class="card ${post.pinned ? 'pinned' : ''}">
       <div class="post-meta">
         ${avatar(post.author, 46)}
-        <div><b>${post.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(post.author?.nickname || post.githubAuthor)}</b><span>${fmtTime(post.createdAt)}</span></div>
-        ${post.author && me && me.id === post.author.id ? `<span class="self-tag" style="margin-left:auto">这是你发的帖</span>` : post.author ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(post.author.id)}', this)">${following ? '已关注' : '+ 关注'}</button>` : ''}
+        <div><b>${esc(post.author?.nickname || '匿名')}${badges(post.author)}</b><span>${fmtTime(post.createdAt)}</span></div>
+        ${post.author && me && me.id === post.author.id ? '<span class="self-tag" style="margin-left:auto">这是你发的帖</span>'
+          : post.author ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(post.author.id)}', this)">${following ? '已关注' : '+ 关注'}</button>` : ''}
         ${admin ? `<button class="btn-ghost" onclick="doPin('discussion', '${post.number}', ${!!post.pinned})">${post.pinned ? '取消置顶' : '置顶'}</button>` : ''}
-        ${admin || (me && post.author && me.id === post.author.id) ? `<button class="btn-ghost danger" onclick="doRemove('discussion', '${post.number}')">删除</button>` : ''}
+        ${canDel ? `<button class="btn-ghost danger" onclick="doRemove('discussion', '${post.number}')">删除</button>` : ''}
       </div>
-      <h1 class="detail-title">${esc(post.title)}</h1>
+      <h1 class="detail-title">${post.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(post.title)}</h1>
       <div class="detail-body">${renderBody(post.body)}</div>
       <div class="actions">
         <button class="btn-like ${post.liked ? 'on' : ''}" data-like-type="discussion" data-like-id="${post.number}" onclick="doLike('discussion', '${post.number}', this)">${post.liked ? '♥' : '♡'} ${post.likeCount}</button>
-        <a class="btn" href="${esc(post.htmlUrl)}" target="_blank" rel="noopener">在 GitHub 查看</a>
       </div>
     </article>
-    <h3 style="font-size:16px;margin:22px 0 10px">评论 (${comments.length})</h3>
+    <h3 class="sec-title">评论 (${comments.length})</h3>
     ${roots.length ? roots.map((c) => renderCommentNode(c, number, admin)).join('') : '<div class="empty">还没有评论</div>'}
     <div class="card comment-box">
-      <textarea id="commentInput" placeholder="${me ? '说点什么…' : '登录后才能评论'}"></textarea>
+      <textarea id="commentInput" placeholder="${me ? '说点什么…（支持 @某人）' : '登录后才能评论'}"></textarea>
       <button class="btn primary" onclick="doComment(${number})">发表评论</button>
     </div>`;
 }
-
 function showReply(number, nodeId, nickname) {
   if (!requireLogin()) return;
   document.querySelectorAll('.reply-slot').forEach((s) => { s.innerHTML = ''; });
   const slot = document.getElementById('reply-' + nodeId);
   if (!slot) return;
-  slot.innerHTML = `
-    <div class="reply-box">
-      <textarea id="replyInput" placeholder="回复 @${nickname}…"></textarea>
-      <button class="btn primary" onclick="doReply('${number}', '${js(nodeId)}')">发送回复</button>
-      <button class="btn" onclick="this.closest('.reply-slot').innerHTML=''">取消</button>
-    </div>`;
+  slot.innerHTML = `<div class="reply-box">
+    <textarea id="replyInput" placeholder="回复 @${nickname}…"></textarea>
+    <button class="btn primary" onclick="doReply('${number}', '${js(nodeId)}')">发送回复</button>
+    <button class="btn" onclick="this.closest('.reply-slot').innerHTML=''">取消</button>
+  </div>`;
   slot.querySelector('textarea').focus();
 }
 
+// 提交锁包装：所有写操作统一走这里
+async function submitOnce(key, fn) {
+  if (!lock(key)) return;
+  try { await fn(); } finally { unlock(key); }
+}
+// 乐观插入评论 DOM：避免 KV 收敛延迟导致"发了看不到"而重复点击
+function appendCommentDom(body, replyTo) {
+  const box = document.querySelector('.comment-box');
+  if (!box) return;
+  const who = me?.nickname || '我';
+  const html = `<div class="comment-card"><div class="post-meta">
+    ${avatar(me, 34)}<div><b>${esc(who)}${badges(me)}</b><span>刚刚${replyTo ? ' · 回复' : ''}</span></div>
+  </div><div class="comment-body">${renderBody(body)}</div></div>`;
+  if (replyTo) {
+    const parent = document.getElementById('reply-' + replyTo)?.closest('.comment-card');
+    if (parent) { parent.insertAdjacentHTML('afterend', html); document.querySelectorAll('.reply-slot').forEach((s) => s.innerHTML = ''); }
+    else box.insertAdjacentHTML('beforebegin', html);
+  } else box.insertAdjacentHTML('beforebegin', html);
+}
 async function doReply(number, replyTo) {
-  const input = $('#replyInput');
-  const body = input.value.trim();
+  if (!requireLogin()) return;
+  const body = $('#replyInput')?.value.trim();
   if (!body) return alert('回复内容不能为空');
-  try {
-    await api('/api/comments', { method: 'POST', body: JSON.stringify({ number, body, replyTo }) });
-    renderDetail(number);
-  } catch (e) { alert(e.message); }
+  await submitOnce('comment:' + number, async () => {
+    try { await api('/api/comments', { method: 'POST', body: JSON.stringify({ number, body, replyTo }) }); appendCommentDom(body, replyTo); }
+    catch (e) { alert(e.message); }
+  });
 }
-
-async function doRemove(type, id) {
-  if (!confirm('确定删除吗？此操作不可恢复。')) return;
-  try {
-    await api('/api/remove', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) });
-    if (type === 'discussion') go('home');
-    else renderDetail(state.detail);
-  } catch (e) { alert(e.message); }
-}
-
 async function doComment(number) {
   if (!requireLogin()) return;
-  const input = $('#commentInput');
-  const body = input.value.trim();
+  const body = $('#commentInput').value.trim();
   if (!body) return alert('评论内容不能为空');
-  try {
-    await api('/api/comments', { method: 'POST', body: JSON.stringify({ number, body }) });
-    input.value = '';
-    renderDetail(number);
-  } catch (e) { alert(e.message); }
+  await submitOnce('comment:' + number, async () => {
+    try { await api('/api/comments', { method: 'POST', body: JSON.stringify({ number, body }) }); $('#commentInput').value = ''; appendCommentDom(body, null); }
+    catch (e) { alert(e.message); }
+  });
 }
-
+async function doRemove(type, id) {
+  if (!confirm('确定删除吗？此操作不可恢复。')) return;
+  await submitOnce('remove:' + id, async () => {
+    try { await api('/api/remove', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) });
+      if (type === 'discussion') go('home'); else renderDetail(state.detail);
+    } catch (e) { alert(e.message); }
+  });
+}
+let pendingLike = null;
 async function doLike(type, id, btn) {
   if (!me) { pendingLike = { type, id }; showAuth(); return; }
+  const key = 'like:' + type + ':' + id;
+  if (!lock(key)) return;
   try {
     const r = await api('/api/like', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) });
     btn.classList.toggle('on', r.liked);
     btn.textContent = `${r.liked ? '♥' : '♡'} ${r.count}`;
-  } catch (e) { alert(e.message); }
+  } catch (e) { alert(e.message); } finally { unlock(key); }
 }
-
-async function doPin(type, id, pinned) {
-  if (!requireLogin()) return;
-  try {
-    await api('/api/pin', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id, pinned: !pinned }) });
-    if (type === 'discussion') renderDetail(state.detail);
-    else renderDetail(state.detail);
-  } catch (e) { alert(e.message); }
-}
-
 async function doFollow(userId, btn) {
   if (!requireLogin()) return;
+  const key = 'follow:' + userId;
+  if (!lock(key)) return;
+  try { const r = await api('/api/follow', { method: 'POST', body: JSON.stringify({ userId }) }); btn.textContent = r.following ? '已关注' : '+ 关注'; }
+  catch (e) { alert(e.message); } finally { unlock(key); }
+}
+async function doPin(type, id, pinned) {
+  if (!requireLogin()) return;
+  if (!lock('pin:' + id)) return;
+  const next = !pinned;
   try {
-    const r = await api('/api/follow', { method: 'POST', body: JSON.stringify({ userId }) });
-    btn.textContent = r.following ? '已关注' : '+ 关注';
-  } catch (e) { alert(e.message); }
+    await api('/api/pin', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id, pinned: next }) });
+    // 乐观更新：立即改按钮，避免 KV 收敛延迟导致"点了没反应"
+    const btn = document.querySelector(`button[onclick^="doPin('${type}', '${js(id)}'"]`);
+    if (btn) btn.textContent = next ? '取消置顶' : '置顶';
+  } catch (e) { alert(e.message); } finally { unlock('pin:' + id); }
+}
+
+// ---------- 用户主页 ----------
+async function openUser(id) { state.userPage = id; state.detail = null; state.tab = 'profile'; render(); }
+async function renderUserPage(id) {
+  const { user, stats } = await api('/api/users/' + encodeURIComponent(id));
+  const [{ posts }, { comments }] = await Promise.all([api('/api/my/posts'), api('/api/my/comments')]);
+  // 用户主页只显示该用户的帖子（用搜索/列表过滤），后端 my 接口是自己的，这里用帖子列表过滤
+  const { posts: allPosts } = await api('/api/posts');
+  const hisPosts = allPosts.filter((p) => p.author?.id === id);
+  const isMe = me && me.id === id;
+  $('#main').innerHTML = `
+    <button class="back" onclick="go('home')">← 返回首页</button>
+    <div class="card">
+      <div class="profile-head">
+        ${avatar(user, 64, false)}
+        <div><h2>${esc(user.nickname)}${badges(user)}</h2>
+          <div class="profile-stats"><span>${user.regNo ? 'NO.' + user.regNo : ''}</span><span>@${esc(user.id)}</span><span>${stats.posts} 帖</span><span>${stats.comments} 评论</span><span>${stats.followers} 粉丝</span></div>
+          ${user.bio ? `<div class="user-bio">${esc(user.bio)}</div>` : ''}
+        </div>
+        <div class="profile-actions">
+          ${!isMe && me ? `<button class="btn" onclick="doFollow('${js(user.id)}', this)">+ 关注</button>` : ''}
+          ${isMe ? '<button class="btn" onclick="showEditBio()">编辑资料</button>' : ''}
+        </div>
+      </div>
+    </div>
+    <h3 class="sec-title">TA 发的帖</h3>
+    ${hisPosts.length ? hisPosts.map((p) => postCard(p, 36)).join('') : '<div class="empty">还没发过帖</div>'}`;
 }
 
 // ---------- 搜索 ----------
@@ -260,56 +296,32 @@ async function renderSearch() {
   const q = state.searchQuery;
   $('#main').innerHTML = `
     <div class="page-head"><h1>搜索</h1></div>
-    <div class="card">
-      <div class="search-row">
-        <input type="text" id="searchInput" placeholder="搜索帖子标题/正文，或账号 ID/昵称" value="${esc(q)}" onkeydown="if(event.key==='Enter')doSearch()">
-        <button class="btn primary" onclick="doSearch()">搜索</button>
-      </div>
-    </div>
+    <div class="card"><div class="search-row">
+      <input type="text" id="searchInput" placeholder="搜索帖子标题/正文，或账号 ID/昵称" value="${esc(q)}" onkeydown="if(event.key==='Enter')doSearch()">
+      <button class="btn primary" onclick="doSearch()">搜索</button>
+    </div></div>
     ${q ? `<div class="tabs">
       <button class="${state.searchTab === 'posts' ? 'active' : ''}" onclick="switchSearch('posts')">帖子</button>
       <button class="${state.searchTab === 'users' ? 'active' : ''}" onclick="switchSearch('users')">账号</button>
     </div><div id="searchResults"><div class="loading">搜索中…</div></div>` : '<div class="empty">输入关键词开始搜索</div>'}`;
   if (q) loadSearchResults();
 }
-
-function doSearch() {
-  state.searchQuery = $('#searchInput').value.trim();
-  renderSearch();
-}
-
-function switchSearch(tab) {
-  state.searchTab = tab;
-  renderSearch();
-}
-
+function doSearch() { state.searchQuery = $('#searchInput').value.trim(); renderSearch(); }
+function switchSearch(tab) { state.searchTab = tab; renderSearch(); }
 async function loadSearchResults() {
   const box = $('#searchResults');
   if (!box) return;
   try {
     const { posts, users } = await api('/api/search?q=' + encodeURIComponent(state.searchQuery));
     if (state.searchTab === 'posts') {
-      box.innerHTML = posts.length ? posts.map((p) => `
-        <article class="card post-card" onclick="openPost(${p.number})">
-          <div class="post-meta">
-            ${avatar(p.author, 36)}
-            <div><b>${esc(p.author?.nickname || p.githubAuthor)}</b><span>${fmtTime(p.createdAt)} · ${p.commentCount} 条评论</span></div>
-          </div>
-          <h2 class="post-title">${p.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(p.title)}</h2>
-          <p class="post-excerpt">${esc(excerpt(p.body))}</p>
-          <div class="post-foot"><span class="${p.liked ? 'liked' : ''}">${p.liked ? '♥' : '♡'} ${p.likeCount}</span></div>
-        </article>`).join('') : '<div class="empty">没有找到相关帖子</div>';
+      box.innerHTML = posts.length ? posts.map((p) => postCard(p, 36)).join('') : '<div class="empty">没有找到相关帖子</div>';
     } else {
-      box.innerHTML = users.length ? users.map((u) => `
-        <div class="card post-meta">
-          ${avatar(u, 40)}
-          <div><b>${esc(u.nickname)}</b><span>@${esc(u.id)}</span></div>
-          ${me && me.id !== u.id ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(u.id)}', this)">+ 关注</button>` : ''}
-        </div>`).join('') : '<div class="empty">没有找到相关账号</div>';
+      box.innerHTML = users.length ? users.map((u) => `<div class="card post-meta">
+        ${avatar(u, 40)}<div><b>${esc(u.nickname)}${badges(u)}</b><span>@${esc(u.id)}</span></div>
+        ${me && me.id !== u.id ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(u.id)}', this)">+ 关注</button>` : ''}
+      </div>`).join('') : '<div class="empty">没有找到相关账号</div>';
     }
-  } catch (e) {
-    box.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
-  }
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 // ---------- 发帖 ----------
@@ -318,113 +330,140 @@ function renderCompose() {
     <div class="page-head"><h1>发新帖</h1></div>
     <div class="card compose">
       <input id="titleInput" class="title-input" type="text" maxlength="200" placeholder="标题（会用大字号显示）">
-      <textarea id="bodyInput" class="body-input" placeholder="正文…（内容太长在列表里会显示省略号）"></textarea>
+      <textarea id="bodyInput" class="body-input" placeholder="正文…（支持 @某人；图片会插入到正文末尾）"></textarea>
       <div class="compose-tools">
         <label class="file-btn">上传图片<input type="file" id="imgInput" accept="image/*" hidden onchange="uploadImage(this)"></label>
-        <span id="uploadStatus" class="hint">不审核，直接发布；图片会插入到正文末尾</span>
+        <span id="uploadStatus" class="hint">不审核，直接发布</span>
       </div>
       <button class="btn primary" onclick="submitPost()">发布</button>
     </div>`;
 }
-
 async function uploadImage(input) {
   if (!requireLogin()) { input.value = ''; return; }
   const file = input.files[0];
   if (!file) return;
   const status = $('#uploadStatus');
   status.textContent = '上传中…';
+  if (!lock('upload')) { input.value = ''; return; }
   try {
-    const form = new FormData();
-    form.append('file', file);
+    const form = new FormData(); form.append('file', file);
     const r = await api('/api/upload', { method: 'POST', body: form });
     const body = $('#bodyInput');
-    body.value += (body.value ? '\n\n' : '') + `![${esc(file.name)}](${r.url})`;
+    body.value += (body.value ? '\n\n' : '') + `![${file.name}](${API}${r.url})`;
     status.textContent = '图片已插入正文';
   } catch (e) { status.textContent = '上传失败：' + e.message; }
-  input.value = '';
+  finally { unlock('upload'); input.value = ''; }
 }
-
 async function submitPost() {
   if (!requireLogin()) return;
-  const title = $('#titleInput').value.trim();
-  const body = $('#bodyInput').value.trim();
+  const title = $('#titleInput').value.trim(), body = $('#bodyInput').value.trim();
   if (!title || !body) return alert('标题和正文都要填');
-  try {
-    const r = await api('/api/posts', { method: 'POST', body: JSON.stringify({ title, body }) });
-    openPost(r.number);
-  } catch (e) { alert(e.message); }
+  await submitOnce('post', async () => {
+    try { const r = await api('/api/posts', { method: 'POST', body: JSON.stringify({ title, body }) }); openPost(r.number); }
+    catch (e) { alert(e.message); }
+  });
 }
 
 // ---------- 消息 / 通知 ----------
 async function renderMessages() {
   if (!me) return needLogin();
   const { notifications } = await api('/api/notifications');
-  if (unread) {
-    await api('/api/notifications/read', { method: 'POST', body: '{}' });
-    unread = 0; renderHeader();
-  }
+  if (unread) { await api('/api/notifications/read', { method: 'POST', body: '{}' }); unread = 0; renderHeader(); }
   const text = (n) => {
     const who = esc(n.actor?.nickname || '某人');
     if (n.type === 'like') return `${who} 赞了你的${n.target_type === 'comment' ? '评论' : '帖子'}`;
     if (n.type === 'comment') return `${who} 评论了你的帖子`;
     if (n.type === 'reply') return `${who} 回复了你的评论`;
     if (n.type === 'follow') return `${who} 关注了你`;
+    if (n.type === 'mention') return `<b>@提及</b> ${who} 在帖子里 @ 了你：${esc(excerpt(n.extra, 40))}`;
+    if (n.type === 'adminmsg') return `<b>管理员消息</b> ${who}：${esc(n.extra)}`;
+    if (n.type === 'gold') return `<b>金标申请</b> ${who} 申请认证「${esc(n.extra)}」${isAdmin ? ` <button class="btn mini" onclick="approveFromNotif('${js(n.actor_id)}','${esc(n.extra)}')">审核</button>` : ''}`;
+    if (n.type === 'goldok') return `你的金标认证已通过：「${esc(n.extra)}」`;
     return `${who} 有新动态`;
   };
   $('#main').innerHTML = `
-    <div class="page-head"><h1>消息</h1></div>
+    <div class="page-head"><h1>消息</h1>
+      ${isAdmin ? '<button class="btn" onclick="showAdminTools()">管理员工具</button>' : ''}</div>
     ${notifications.length ? notifications.map((n) => `
       <div class="card notif-item ${n.is_read ? '' : 'unread'}" ${n.target_type === 'discussion' ? `onclick="openPost('${esc(n.target_id)}')" style="cursor:pointer"` : ''}>
         ${avatar(n.actor, 40)}
         <div class="txt">${text(n)}<div class="time">${fmtTime(n.created_at)}</div></div>
-      </div>`).join('') : '<div class="empty">还没有消息。有人赞你、评论你或关注你时会显示在这里。</div>'}`;
+      </div>`).join('') : '<div class="empty">还没有消息</div>'}`;
+}
+function approveFromNotif() { go('messages'); setTimeout(showAdminTools, 100); }
+
+// ---------- 管理员工具（发消息 + 金标审核）----------
+async function showAdminTools() {
+  if (!isAdmin) return;
+  const [{ users }, { requests }] = await Promise.all([api('/api/users'), api('/api/gold/requests')]);
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
+      <h2>管理员工具</h2>
+      <h3>向用户发消息</h3>
+      <div class="field"><label>选择用户</label><select id="admUser">${users.map((u) => `<option value="${esc(u.id)}">${esc(u.nickname)} (@${esc(u.id)})</option>`).join('')}</select></div>
+      <div class="field"><label>消息内容</label><textarea id="admMsg" placeholder="输入要发送的消息…"></textarea></div>
+      <button class="btn primary" onclick="sendAdminMsg()">发送</button>
+      <h3 style="margin-top:20px">金标认证申请</h3>
+      ${requests.length ? requests.map((r) => `<div class="gold-req">
+        <b>${esc(r.user?.nickname || r.user_id)}</b> 申请「${esc(r.text)}」 <span class="hint">${r.status === 'approved' ? '已通过' : '待审核'}</span>
+        ${r.status !== 'approved' ? `<button class="btn mini" onclick="approveGold('${js(r.id)}')">通过</button>` : ''}
+      </div>`).join('') : '<div class="hint">暂无申请</div>'}
+      <div id="admRet" class="hint"></div>
+      <button class="btn" style="margin-top:14px" onclick="closeAuth()">关闭</button>
+    </div></div>`;
+}
+async function sendAdminMsg() {
+  const ret = $('#admRet');
+  if (!lock('admmsg')) return;
+  try {
+    await api('/api/admin/message', { method: 'POST', body: JSON.stringify({ userId: $('#admUser').value, content: $('#admMsg').value }) });
+    ret.style.color = 'var(--primary)'; ret.textContent = '已发送';
+    $('#admMsg').value = '';
+  } catch (e) { ret.textContent = e.message; } finally { unlock('admmsg'); }
+}
+async function approveGold(rid) {
+  if (!lock('gold:' + rid)) return;
+  try { await api('/api/gold/approve', { method: 'POST', body: JSON.stringify({ requestId: rid }) }); showAdminTools(); }
+  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('gold:' + rid); }
 }
 
 // ---------- 我的 ----------
 async function renderProfile() {
   if (!me) return needLogin();
-  const [postsRes, commentsRes, followingRes] = await Promise.all([
-    api('/api/my/posts'), api('/api/my/comments'), api('/api/following'),
-  ]);
+  const [postsRes, commentsRes, followingRes] = await Promise.all([api('/api/my/posts'), api('/api/my/comments'), api('/api/following')]);
   const posts = postsRes.posts, comments = commentsRes.comments, following = followingRes.users;
   let content = '';
   if (state.profileTab === 'posts') {
-    content = posts.length ? posts.map((p) => `
-      <div class="card post-card" onclick="openPost(${p.discussion_number})">
-        <h2 class="post-title" style="font-size:18px">${esc(p.title)}</h2>
-        <p class="post-excerpt">${esc(excerpt(p.body))}</p>
-        <div class="post-foot"><span>${fmtTime(p.created_at)}</span></div>
-      </div>`).join('') : '<div class="empty">你还没发过帖子</div>';
+    content = posts.length ? posts.map((p) => `<div class="card post-card" onclick="openPost(${p.discussion_number})">
+      <h2 class="post-title" style="font-size:18px">${esc(p.title)}</h2>
+      <p class="post-excerpt">${esc(excerpt(p.body))}</p>
+      <div class="post-foot"><span>${fmtTime(p.created_at)}</span></div></div>`).join('') : '<div class="empty">你还没发过帖子</div>';
   } else if (state.profileTab === 'comments') {
-    content = comments.length ? comments.map((c) => `
-      <div class="card">
-        <div class="post-foot">评论于帖子 #${c.discussion_number} · ${fmtTime(c.created_at)}</div>
-        <div class="comment-body">${esc(excerpt(c.body, 200))}</div>
-      </div>`).join('') : '<div class="empty">你还没评论过</div>';
+    content = comments.length ? comments.map((c) => `<div class="card">
+      <div class="post-foot">评论于帖子 #${c.discussion_number} · ${fmtTime(c.created_at)}</div>
+      <div class="comment-body">${esc(excerpt(c.body, 200))}</div></div>`).join('') : '<div class="empty">你还没评论过</div>';
   } else {
-    content = following.length ? following.map((u) => `
-      <div class="card post-meta" style="margin-bottom:10px">
-        ${avatar(u, 40)}<div><b>${esc(u.nickname)}</b><span>@${esc(u.id)}</span></div>
-        <button class="btn" style="margin-left:auto" onclick="doFollow('${js(u.id)}', this)">已关注</button>
-      </div>`).join('') : '<div class="empty">你还没关注任何人</div>';
+    content = following.length ? following.map((u) => `<div class="card post-meta" style="margin-bottom:10px">
+      ${avatar(u, 40)}<div><b>${esc(u.nickname)}${badges(u)}</b><span>@${esc(u.id)}</span></div>
+      <button class="btn" style="margin-left:auto" onclick="doFollow('${js(u.id)}', this)">已关注</button></div>`).join('') : '<div class="empty">你还没关注任何人</div>';
   }
-
   const regLabel = me.regNo ? `<span class="reg-no">NO.${me.regNo}</span>` : '';
   $('#main').innerHTML = `
     <div class="card">
       <div class="profile-head">
-        ${avatar(me, 64)}
-        <div>
-          <h2>${regLabel}${esc(me.nickname)}</h2>
+        ${avatar(me, 64, false)}
+        <div><h2>${regLabel}${esc(me.nickname)}${badges(me)}</h2>
           <div class="profile-stats"><span>@${esc(me.id)}</span><span>${posts.length} 帖</span><span>${comments.length} 评论</span><span>${following.length} 关注</span></div>
         </div>
         <div class="profile-actions">
           <button class="btn" onclick="go('messages')">查看消息${unread ? ` (${unread})` : ''}</button>
+          ${isAdmin ? '<button class="btn" onclick="showAdminTools()">管理员工具</button>' : ''}
           <button class="btn" onclick="showEditBio()">编辑资料</button>
           <button class="btn" onclick="logout()">退出登录</button>
         </div>
       </div>
       <div class="bio-line" onclick="showEditBio()">${me.bio ? esc(me.bio) : '<span class="muted">点这里写个人简介…</span>'}</div>
+      ${!me.gold ? `<div class="gold-apply" onclick="showGoldApply()">✦ 申请金标认证（@管理员 审核）</div>` : `<div class="gold-done">✦ 已认证：${esc(me.gold)}（不可修改）</div>`}
     </div>
     <div class="tabs">
       <button class="${state.profileTab === 'posts' ? 'active' : ''}" onclick="switchProfile('posts')">发过的帖</button>
@@ -433,146 +472,152 @@ async function renderProfile() {
     </div>
     ${content}`;
 }
+function switchProfile(tab) { state.profileTab = tab; renderProfile(); }
+function logout() { logoutLocal(); go('home'); }
 
-// ---------- 编辑资料：简介 + 修改密码 ----------
+// ---------- 编辑资料：头像 / 简介 / 密码 ----------
 function showEditBio() {
   const cur = me.bio || '';
   $('#modalRoot').innerHTML = `
-    <div class="modal-mask" onclick="if(event.target===this)closeAuth()">
-      <div class="modal">
-        <h2>编辑资料</h2>
-        <div class="field"><label>个人简介（最多 200 字）</label>
-          <textarea id="bioInput" maxlength="200" placeholder="介绍一下自己…">${esc(cur)}</textarea>
-          <div class="hint" style="text-align:right"><span id="bioCount">${cur.length}</span>/200</div>
-        </div>
-        <div id="editMsg" class="hint"></div>
-        <button class="btn primary" onclick="saveBio()">保存简介</button>
-        <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
-        <div class="field"><label>修改密码（需填旧密码）</label>
-          <input type="password" id="oldPwd" placeholder="旧密码">
-          <input type="password" id="newPwd" placeholder="新密码（至少 4 位）" style="margin-top:8px">
-        </div>
-        <button class="btn" onclick="savePassword()">修改密码</button>
-        <button class="btn" style="margin-top:8px" onclick="closeAuth()">关闭</button>
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal">
+      <h2>编辑资料</h2>
+      <div class="field"><label>头像</label>
+        <div class="avatar-edit">${avatar(me, 54, false)}<label class="file-btn">更换头像<input type="file" id="avatarInput" accept="image/*" hidden onchange="uploadAvatar(this)"></label></div>
       </div>
-    </div>`;
+      <div class="field"><label>个人简介（最多 200 字）</label>
+        <textarea id="bioInput" maxlength="200" placeholder="介绍一下自己…">${esc(cur)}</textarea>
+        <div class="hint" style="text-align:right"><span id="bioCount">${cur.length}</span>/200</div>
+      </div>
+      <div id="editMsg" class="hint"></div>
+      <button class="btn primary" onclick="saveBio()">保存简介</button>
+      <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
+      <div class="field"><label>修改密码（需填旧密码）</label>
+        <input type="password" id="oldPwd" placeholder="旧密码">
+        <input type="password" id="newPwd" placeholder="新密码（至少 4 位）" style="margin-top:8px">
+      </div>
+      <button class="btn" onclick="savePassword()">修改密码</button>
+      <button class="btn" style="margin-top:8px" onclick="closeAuth()">关闭</button>
+    </div></div>`;
   const ta = $('#bioInput');
   ta.addEventListener('input', () => { $('#bioCount').textContent = ta.value.length; });
 }
-
-async function saveBio() {
+async function uploadAvatar(input) {
+  const file = input.files[0];
+  if (!file) return;
   const msg = $('#editMsg');
-  msg.style.color = 'var(--danger)';
+  msg.textContent = '头像上传中…';
+  if (!lock('avatar')) { input.value = ''; return; }
+  try {
+    const form = new FormData(); form.append('file', file);
+    const r = await api('/api/upload', { method: 'POST', body: form });
+    await api('/api/avatar', { method: 'POST', body: JSON.stringify({ url: API + r.url }) });
+    me.avatar = API + r.url;
+    msg.style.color = 'var(--primary)'; msg.textContent = '头像已更新';
+    renderHeader();
+    const box = $('.avatar-edit'); if (box) box.innerHTML = `${avatar(me, 54, false)}<label class="file-btn">更换头像<input type="file" id="avatarInput" accept="image/*" hidden onchange="uploadAvatar(this)"></label>`;
+  } catch (e) { msg.textContent = e.message; } finally { unlock('avatar'); input.value = ''; }
+}
+async function saveBio() {
+  const msg = $('#editMsg'); msg.style.color = 'var(--danger)';
+  if (!lock('bio')) return;
   try {
     const r = await api('/api/bio', { method: 'POST', body: JSON.stringify({ bio: $('#bioInput').value }) });
-    me.bio = r.bio;
-    msg.style.color = 'var(--primary)';
-    msg.textContent = '简介已保存';
-    setTimeout(() => { closeAuth(); renderProfile(); }, 500);
-  } catch (e) { msg.textContent = e.message; }
+    me.bio = r.bio; msg.style.color = 'var(--primary)'; msg.textContent = '简介已保存';
+    setTimeout(() => { closeAuth(); renderProfile(); }, 400);
+  } catch (e) { msg.textContent = e.message; } finally { unlock('bio'); }
 }
-
 async function savePassword() {
-  const msg = $('#editMsg');
-  msg.style.color = 'var(--danger)';
+  const msg = $('#editMsg'); msg.style.color = 'var(--danger)';
   const oldPassword = $('#oldPwd').value, newPassword = $('#newPwd').value;
   if (!oldPassword || !newPassword) return (msg.textContent = '旧密码和新密码都要填');
+  if (!lock('pwd')) return;
   try {
     const r = await api('/api/password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) });
-    msg.style.color = 'var(--primary)';
-    msg.textContent = r.message;
+    msg.style.color = 'var(--primary)'; msg.textContent = r.message;
     $('#oldPwd').value = ''; $('#newPwd').value = '';
-  } catch (e) { msg.textContent = e.message; }
+  } catch (e) { msg.textContent = e.message; } finally { unlock('pwd'); }
 }
 
-function switchProfile(tab) {
-  state.profileTab = tab;
-  renderProfile();
+// ---------- 金标认证申请 ----------
+function showGoldApply() {
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal">
+      <h2>申请金标认证</h2>
+      <div class="hint" style="margin-bottom:12px">类似快手模板：@管理员，我的 ID 是 ${esc(me.id)}，名称是 ${esc(me.nickname)}，金标内容是…<br>提交后 @管理员 审核，通过后名字旁显示金色 V。<b>一旦认证，内容不可修改。</b></div>
+      <div class="field"><label>金标内容（最多 40 字，例如：万维局浏览器作者）</label>
+        <input type="text" id="goldText" maxlength="40" placeholder="输入认证头衔…"></div>
+      <div id="goldMsg" class="hint"></div>
+      <button class="btn primary" onclick="submitGold()">提交申请（@管理员）</button>
+      <button class="btn" style="margin-top:8px" onclick="closeAuth()">关闭</button>
+    </div></div>`;
 }
-
-function logout() {
-  logoutLocal();
-  go('home');
+async function submitGold() {
+  const msg = $('#goldMsg'); msg.style.color = 'var(--danger)';
+  const text = $('#goldText').value.trim();
+  if (!text) return (msg.textContent = '金标内容不能为空');
+  if (!lock('goldreq')) return;
+  try {
+    const r = await api('/api/gold/request', { method: 'POST', body: JSON.stringify({ text }) });
+    msg.style.color = 'var(--primary)'; msg.textContent = r.message;
+    setTimeout(closeAuth, 900);
+  } catch (e) { msg.textContent = e.message; } finally { unlock('goldreq'); }
 }
 
 // ---------- 登录 / 注册 ----------
 let authModeValue = 'login';
 function showAuth() {
   $('#modalRoot').innerHTML = `
-    <div class="modal-mask" onclick="if(event.target===this)closeAuth()">
-      <div class="modal">
-        <h2>登录 / 注册</h2>
-        <div class="tabs">
-          <button id="tabLogin" onclick="setAuthMode('login')">登录</button>
-          <button id="tabReg" onclick="setAuthMode('reg')">注册</button>
-        </div>
-        <div id="authFields"></div>
-        <div id="authMsg" class="hint"></div>
-      </div>
-    </div>`;
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal">
+      <h2>登录 / 注册</h2>
+      <div class="tabs"><button id="tabLogin" onclick="setAuthMode('login')">登录</button><button id="tabReg" onclick="setAuthMode('reg')">注册</button></div>
+      <div id="authFields"></div><div id="authMsg" class="hint"></div>
+    </div></div>`;
   setAuthMode('login');
 }
 function closeAuth() { $('#modalRoot').innerHTML = ''; }
-
 function setAuthMode(mode) {
   authModeValue = mode;
   $('#tabLogin').className = mode === 'login' ? 'active' : '';
   $('#tabReg').className = mode === 'reg' ? 'active' : '';
-  const extra = mode === 'reg' ? `
-    <div class="field"><label>昵称（展示用）</label><input type="text" id="fNick" placeholder="同学们看到的名字"></div>` : '';
+  const extra = mode === 'reg' ? `<div class="field"><label>昵称（展示用）</label><input type="text" id="fNick" placeholder="同学们看到的名字"></div>` : '';
   $('#authFields').innerHTML = `
     <div class="field"><label>ID</label><input type="text" id="fId" placeholder="你的账号"></div>
     <div class="field"><label>密码</label><input type="password" id="fPwd" placeholder="至少 4 位"></div>
-    ${extra}
-    <button class="btn primary" onclick="submitAuth()">${mode === 'login' ? '登录' : '注册'}</button>`;
+    ${extra}<button class="btn primary" onclick="submitAuth()">${mode === 'login' ? '登录' : '注册'}</button>`;
 }
-
 async function submitAuth() {
   const id = $('#fId').value.trim(), password = $('#fPwd').value;
-  const msg = $('#authMsg');
-  msg.style.color = 'var(--danger)';
-  msg.textContent = '';
+  const msg = $('#authMsg'); msg.style.color = 'var(--danger)'; msg.textContent = '';
   if (!id || !password) return (msg.textContent = 'ID 和密码都要填');
+  if (!lock('auth')) return;
   try {
     if (authModeValue === 'reg') {
       const nickname = $('#fNick').value.trim();
       if (!nickname) return (msg.textContent = '昵称也要填');
-      await api('/api/register', {
-        method: 'POST',
-        body: JSON.stringify({ id, password, nickname }),
-      });
-      msg.style.color = 'var(--primary)';
-      msg.textContent = '注册成功，正在登录…';
-      // 注册后自动登录，不再要求手动登录第二遍
+      await api('/api/register', { method: 'POST', body: JSON.stringify({ id, password, nickname }) });
+      msg.style.color = 'var(--primary)'; msg.textContent = '注册成功，正在登录…';
     }
-    // 登录（注册成功后走这里自动登录）
     const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
     token = r.token; me = r.user;
     localStorage.setItem('forum_token', token);
-    // 直接用登录接口返回的 isAdmin/unread，不再额外调 /api/me
     unread = r.unread || 0; isAdmin = !!r.isAdmin;
     closeAuth();
-    // 登录前若有点赞意图，登录后自动完成那次点赞
     await render();
     if (pendingLike) {
       const pl = pendingLike; pendingLike = null;
       const btn = document.querySelector(`.btn-like[data-like-type="${pl.type}"][data-like-id="${pl.id}"]`);
       if (btn) await doLike(pl.type, pl.id, btn);
     }
-  } catch (e) { msg.textContent = e.message; }
+  } catch (e) { msg.textContent = e.message; } finally { unlock('auth'); }
 }
 
 // ---------- 启动 ----------
 async function init() {
   if (token) {
-    try {
-      const info = await api('/api/me');
-      me = info.user; unread = info.unread; isAdmin = info.isAdmin;
-    } catch (e) { logoutLocal(); }
+    try { const info = await api('/api/me'); me = info.user; unread = info.unread; isAdmin = info.isAdmin; }
+    catch (e) { logoutLocal(); }
   }
-  document.querySelectorAll('#nav button').forEach((b) => {
-    b.onclick = () => go(b.dataset.tab);
-  });
+  document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => go(b.dataset.tab); });
   await render();
 }
 init();
