@@ -106,6 +106,32 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 .modal .btn.primary { width: 100%; margin-top: 8px; }
 #authMsg { color: var(--danger); min-height: 18px; margin-top: 8px; }
 
+/* ---- 头像 / 徽章 ---- */
+.avatar.clickable { cursor: pointer; transition: transform .12s, box-shadow .12s; }
+.avatar.clickable:hover { transform: scale(1.06); box-shadow: 0 0 0 2px var(--primary); }
+.badge-admin { display: inline-block; background: #2563eb; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+.badge-gold { display: inline-flex; align-items: center; gap: 3px; background: linear-gradient(135deg,#ffd76e,#f5a623); color: #6b4200; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 10px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
+.badge-gold i { font-style: normal; font-weight: 600; }
+.badge-gold::first-letter { font-size: 12px; }
+.reg-no { display: inline-block; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 5px; margin-right: 8px; vertical-align: 2px; }
+.bio-line { margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 14px; cursor: pointer; word-break: break-word; }
+.muted { color: var(--muted); }
+.user-bio { margin-top: 8px; font-size: 14px; color: var(--text); word-break: break-word; }
+.avatar-edit { display: flex; align-items: center; gap: 12px; }
+.gold-apply { margin-top: 12px; padding: 10px 12px; border: 1px dashed #f5a623; border-radius: 8px; color: #b45309; font-size: 14px; cursor: pointer; }
+.gold-apply:hover { background: #fffbeb; }
+.gold-done { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: linear-gradient(135deg,#fff7e0,#ffedb3); color: #8a5a00; font-size: 14px; font-weight: 600; }
+.at { color: var(--primary); font-weight: 600; }
+.sec-title { font-size: 16px; margin: 22px 0 10px; }
+.card.pinned { border-color: #f7c9d4; background: #fffafb; }
+.btn.mini { padding: 3px 10px; font-size: 12px; margin-left: 6px; }
+.notif-item b { color: var(--primary); }
+.modal.wide { max-width: 460px; max-height: 84vh; overflow-y: auto; }
+.modal.wide h3 { font-size: 15px; margin: 14px 0 10px; }
+.modal select { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 15px; }
+.gold-req { padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.commented { contain: content; }
+
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
   .brand { font-size: 16px; }
