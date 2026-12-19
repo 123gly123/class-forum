@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>班级论坛</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">班级论坛</div>
+      <nav class="nav" id="nav">
+        <button data-tab="home">首页</button>
+        <button data-tab="search">搜索</button>
+        <button data-tab="post">发帖</button>
+        <button data-tab="messages">消息 <span id="badge" class="badge" hidden>0</span></button>
+        <button data-tab="profile">我的</button>
+      </nav>
+      <div class="user-area" id="userArea"></div>
+    </div>
+  </header>
+
+  <main id="main" class="container"></main>
+  <div id="modalRoot"></div>
+
+  <script>
+    // ★★ 改成你的 Worker 地址（结尾不要带 /）。如果前端和 Worker 同域，留空即可。
+    window.FORUM_API = 'https://你的worker名.你的账号.workers.dev';
+  </script>
+  <script src="app.js"></script>
+</body>
+</html>
