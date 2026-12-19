@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>论坛连接诊断</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; padding: 20px; background:#f7f8fa; color:#1a1a1a; line-height:1.6; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .sub { color:#666; font-size:14px; margin-bottom:18px; }
+  button { background:#2563eb; color:#fff; border:none; border-radius:8px; padding:12px 20px; font-size:16px; font-weight:600; cursor:pointer; }
+  button:disabled { background:#9ca3af; }
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:14px; margin:12px 0; }
+  .ok { color:#16a34a; font-weight:700; }
+  .bad { color:#dc2626; font-weight:700; }
+  .detail { color:#555; font-size:13px; margin-top:6px; word-break:break-all; }
+  .concl { background:#eef2ff; border-radius:10px; padding:14px; font-size:15px; margin-top:14px; }
+  .meta { color:#888; font-size:12px; margin-top:20px; word-break:break-all; }
+</style>
+</head>
+<body>
+  <h1>论坛连接诊断</h1>
+  <div class="sub">点按钮后，会用<b>当前手机浏览器</b>直接测试论坛后端。请等结果出来后截图发我。</div>
+  <button id="btn" onclick="run()">开始诊断</button>
+  <div id="out"></div>
+  <div class="meta" id="meta"></div>
+
+<script>
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function card(label, ok, detail){
+  return '<div class="card"><div class="'+(ok?'ok':'bad')+'">'+(ok?'✓ ':'✗ ')+esc(label)+'</div>'+
+    '<div class="detail">'+esc(detail)+'</div></div>';
+}
+async function test(url, ms){
+  var ctrl = new AbortController();
+  var timer = setTimeout(function(){ ctrl.abort(); }, ms);
+  var t0 = Date.now();
+  try {
+    var r = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+    var text = await r.text();
+    var cost = Date.now() - t0;
+    return { ok: r.ok, detail: 'HTTP ' + r.status + ' · 耗时 ' + cost + 'ms · 返回: ' + text.slice(0,120) };
+  } catch (e) {
+    var cost = Date.now() - t0;
+    return { ok: false, detail: (e.name||'Error') + ': ' + (e.message||'') + ' · 耗时 ' + cost + 'ms' };
+  } finally { clearTimeout(timer); }
+}
+async function run(){
+  var btn = document.getElementById('btn');
+  var out = document.getElementById('out');
+  btn.disabled = true;
+  out.innerHTML = '<div class="card">正在测试，请稍候（最多 15 秒）…</div>';
+
+  var r1 = await test('https://class-forum-worker.baibao16.workers.dev/api/posts?diag=' + Date.now(), 15000);
+  var r2 = await test('https://123gly123.github.io/class-forum/index.html?diag=' + Date.now(), 15000);
+
+  var html = '';
+  html += card('① 后端接口 workers.dev', r1.ok, r1.detail);
+  html += card('② 论坛页面 github.io（对照）', r2.ok, r2.detail);
+
+  var concl = '';
+  if (r1.ok && r2.ok) {
+    concl = '✅ <b>两个都能连上。</b>说明网络正常，之前"没反应"很可能是旧页面缓存。请用无痕模式打开论坛再注册。';
+  } else if (!r1.ok && r2.ok) {
+    concl = '⚠️ <b>页面能打开，但后端连不上。</b>这确认是 workers.dev 被网络拦截（不是代码问题）。需要换网络或绑定自定义域名。';
+  } else if (r1.ok && !r2.ok) {
+    concl = '后端能连上，但页面连不上，情况少见，请把结果发我分析。';
+  } else {
+    concl = '❌ <b>两个都连不上。</b>可能当前浏览器网络受限，请换手机流量再测一次。';
+  }
+  out.innerHTML = html + '<div class="concl">' + concl + '</div>';
+  btn.disabled = false;
+}
+document.getElementById('meta').textContent =
+  '诊断时间：' + new Date().toLocaleString('zh-CN') + ' · 浏览器：' + navigator.userAgent;
+</script>
+</body>
+</html>
