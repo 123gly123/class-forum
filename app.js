@@ -409,19 +409,22 @@ async function renderProfile() {
       </div>`).join('') : '<div class="empty">你还没关注任何人</div>';
   }
 
+  const regLabel = me.regNo ? `<span class="reg-no">NO.${me.regNo}</span>` : '';
   $('#main').innerHTML = `
     <div class="card">
       <div class="profile-head">
         ${avatar(me, 64)}
         <div>
-          <h2>${esc(me.nickname)}</h2>
+          <h2>${regLabel}${esc(me.nickname)}</h2>
           <div class="profile-stats"><span>@${esc(me.id)}</span><span>${posts.length} 帖</span><span>${comments.length} 评论</span><span>${following.length} 关注</span></div>
         </div>
         <div class="profile-actions">
           <button class="btn" onclick="go('messages')">查看消息${unread ? ` (${unread})` : ''}</button>
+          <button class="btn" onclick="showEditBio()">编辑资料</button>
           <button class="btn" onclick="logout()">退出登录</button>
         </div>
       </div>
+      <div class="bio-line" onclick="showEditBio()">${me.bio ? esc(me.bio) : '<span class="muted">点这里写个人简介…</span>'}</div>
     </div>
     <div class="tabs">
       <button class="${state.profileTab === 'posts' ? 'active' : ''}" onclick="switchProfile('posts')">发过的帖</button>
@@ -429,6 +432,57 @@ async function renderProfile() {
       <button class="${state.profileTab === 'following' ? 'active' : ''}" onclick="switchProfile('following')">关注的人</button>
     </div>
     ${content}`;
+}
+
+// ---------- 编辑资料：简介 + 修改密码 ----------
+function showEditBio() {
+  const cur = me.bio || '';
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()">
+      <div class="modal">
+        <h2>编辑资料</h2>
+        <div class="field"><label>个人简介（最多 200 字）</label>
+          <textarea id="bioInput" maxlength="200" placeholder="介绍一下自己…">${esc(cur)}</textarea>
+          <div class="hint" style="text-align:right"><span id="bioCount">${cur.length}</span>/200</div>
+        </div>
+        <div id="editMsg" class="hint"></div>
+        <button class="btn primary" onclick="saveBio()">保存简介</button>
+        <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
+        <div class="field"><label>修改密码（需填旧密码）</label>
+          <input type="password" id="oldPwd" placeholder="旧密码">
+          <input type="password" id="newPwd" placeholder="新密码（至少 4 位）" style="margin-top:8px">
+        </div>
+        <button class="btn" onclick="savePassword()">修改密码</button>
+        <button class="btn" style="margin-top:8px" onclick="closeAuth()">关闭</button>
+      </div>
+    </div>`;
+  const ta = $('#bioInput');
+  ta.addEventListener('input', () => { $('#bioCount').textContent = ta.value.length; });
+}
+
+async function saveBio() {
+  const msg = $('#editMsg');
+  msg.style.color = 'var(--danger)';
+  try {
+    const r = await api('/api/bio', { method: 'POST', body: JSON.stringify({ bio: $('#bioInput').value }) });
+    me.bio = r.bio;
+    msg.style.color = 'var(--primary)';
+    msg.textContent = '简介已保存';
+    setTimeout(() => { closeAuth(); renderProfile(); }, 500);
+  } catch (e) { msg.textContent = e.message; }
+}
+
+async function savePassword() {
+  const msg = $('#editMsg');
+  msg.style.color = 'var(--danger)';
+  const oldPassword = $('#oldPwd').value, newPassword = $('#newPwd').value;
+  if (!oldPassword || !newPassword) return (msg.textContent = '旧密码和新密码都要填');
+  try {
+    const r = await api('/api/password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) });
+    msg.style.color = 'var(--primary)';
+    msg.textContent = r.message;
+    $('#oldPwd').value = ''; $('#newPwd').value = '';
+  } catch (e) { msg.textContent = e.message; }
 }
 
 function switchProfile(tab) {
