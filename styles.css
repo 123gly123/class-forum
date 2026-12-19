@@ -48,6 +48,9 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple
 .post-foot .liked { color: var(--like); }
 .pin-tag { display: inline-block; background: var(--like); color: #fff; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 4px; margin-right: 7px; vertical-align: 2px; }
 .self-tag { color: var(--muted); font-size: 13px; }
+.reg-no { display: inline-block; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 5px; margin-right: 8px; vertical-align: 2px; }
+.bio-line { margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 14px; color: var(--text); cursor: pointer; word-break: break-word; }
+.muted { color: var(--muted); }
 
 .back { border: 0; background: transparent; color: var(--primary); cursor: pointer; padding: 0 0 12px; font-size: 14px; }
 .detail-title { font-size: 28px; margin: 4px 0 14px; line-height: 1.3; }
