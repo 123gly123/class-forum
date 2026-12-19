@@ -115,9 +115,9 @@ async function renderHome() {
           ${avatar(p.author, 38)}
           <div><b>${esc(p.author?.nickname || p.githubAuthor)}</b><span>${fmtTime(p.createdAt)} · ${p.commentCount} 条评论</span></div>
         </div>
-        <h2 class="post-title">${esc(p.title)}</h2>
+        <h2 class="post-title">${p.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(p.title)}</h2>
         <p class="post-excerpt">${esc(excerpt(p.body))}</p>
-        <div class="post-foot"><span>♥ ${p.likeCount}</span><span>💬 ${p.commentCount}</span></div>
+        <div class="post-foot"><span class="${p.liked ? 'liked' : ''}">${p.liked ? '♥' : '♡'} ${p.likeCount}</span><span>💬 ${p.commentCount}</span></div>
       </article>`).join('') : '<div class="empty">还没有帖子，来发第一帖吧</div>'}`;
 }
 
@@ -143,9 +143,10 @@ function renderCommentNode(c, number, admin) {
     <div class="comment-card">
       <div class="post-meta">
         ${avatar(c.author, 34)}
-        <div><b>${esc(who)}</b><span>${fmtTime(c.createdAt)}${c.replyTo ? ' · 回复' : ''}</span></div>
-        <button class="btn-like ${c.liked ? 'on' : ''}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">♥ ${c.likeCount}</button>
+        <div><b>${c.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(who)}</b><span>${fmtTime(c.createdAt)}${c.replyTo ? ' · 回复' : ''}</span></div>
+        <button class="btn-like ${c.liked ? 'on' : ''}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">${c.liked ? '♥' : '♡'} ${c.likeCount}</button>
         <button class="btn-ghost" onclick="showReply('${number}', '${js(c.nodeId)}', '${js(who)}')">回复</button>
+        ${admin ? `<button class="btn-ghost" onclick="doPin('comment', '${js(c.nodeId)}', ${!!c.pinned})">${c.pinned ? '取消置顶' : '置顶'}</button>` : ''}
         ${admin ? `<button class="btn-ghost danger" onclick="doRemove('comment', '${js(c.nodeId)}')">删除</button>` : ''}
       </div>
       <div class="comment-body">${renderBody(c.body)}</div>
@@ -162,14 +163,15 @@ async function renderDetail(number) {
     <article class="card">
       <div class="post-meta">
         ${avatar(post.author, 46)}
-        <div><b>${esc(post.author?.nickname || post.githubAuthor)}</b><span>${fmtTime(post.createdAt)}</span></div>
-        ${post.author ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(post.author.id)}', this)">${following ? '已关注' : '+ 关注'}</button>` : ''}
+        <div><b>${post.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(post.author?.nickname || post.githubAuthor)}</b><span>${fmtTime(post.createdAt)}</span></div>
+        ${post.author && me && me.id === post.author.id ? `<span class="self-tag" style="margin-left:auto">这是你发的帖</span>` : post.author ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(post.author.id)}', this)">${following ? '已关注' : '+ 关注'}</button>` : ''}
+        ${admin ? `<button class="btn-ghost" onclick="doPin('discussion', '${post.number}', ${!!post.pinned})">${post.pinned ? '取消置顶' : '置顶'}</button>` : ''}
         ${admin ? `<button class="btn-ghost danger" onclick="doRemove('discussion', '${post.number}')">删除</button>` : ''}
       </div>
       <h1 class="detail-title">${esc(post.title)}</h1>
       <div class="detail-body">${renderBody(post.body)}</div>
       <div class="actions">
-        <button class="btn-like ${post.liked ? 'on' : ''}" onclick="doLike('discussion', '${post.number}', this)">♥ ${post.likeCount}</button>
+        <button class="btn-like ${post.liked ? 'on' : ''}" onclick="doLike('discussion', '${post.number}', this)">${post.liked ? '♥' : '♡'} ${post.likeCount}</button>
         <a class="btn" href="${esc(post.htmlUrl)}" target="_blank" rel="noopener">在 GitHub 查看</a>
       </div>
     </article>
@@ -231,7 +233,16 @@ async function doLike(type, id, btn) {
   try {
     const r = await api('/api/like', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) });
     btn.classList.toggle('on', r.liked);
-    btn.textContent = `♥ ${r.count}`;
+    btn.textContent = `${r.liked ? '♥' : '♡'} ${r.count}`;
+  } catch (e) { alert(e.message); }
+}
+
+async function doPin(type, id, pinned) {
+  if (!requireLogin()) return;
+  try {
+    await api('/api/pin', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id, pinned: !pinned }) });
+    if (type === 'discussion') renderDetail(state.detail);
+    else renderDetail(state.detail);
   } catch (e) { alert(e.message); }
 }
 
@@ -283,9 +294,9 @@ async function loadSearchResults() {
             ${avatar(p.author, 36)}
             <div><b>${esc(p.author?.nickname || p.githubAuthor)}</b><span>${fmtTime(p.createdAt)} · ${p.commentCount} 条评论</span></div>
           </div>
-          <h2 class="post-title">${esc(p.title)}</h2>
+          <h2 class="post-title">${p.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(p.title)}</h2>
           <p class="post-excerpt">${esc(excerpt(p.body))}</p>
-          <div class="post-foot"><span>♥ ${p.likeCount}</span></div>
+          <div class="post-foot"><span class="${p.liked ? 'liked' : ''}">${p.liked ? '♥' : '♡'} ${p.likeCount}</span></div>
         </article>`).join('') : '<div class="empty">没有找到相关帖子</div>';
     } else {
       box.innerHTML = users.length ? users.map((u) => `
