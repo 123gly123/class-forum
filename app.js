@@ -83,6 +83,7 @@ function needLogin() {
   $('#main').innerHTML = `<div class="empty">这个功能需要先登录<br><br><button class="btn primary" onclick="showAuth()">登录 / 注册</button></div>`;
 }
 
+let pendingLike = null; // 未登录时的点赞意图，登录后自动完成
 function requireLogin() {
   if (!me) { showAuth(); return false; }
   return true;
@@ -144,10 +145,10 @@ function renderCommentNode(c, number, admin) {
       <div class="post-meta">
         ${avatar(c.author, 34)}
         <div><b>${c.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(who)}</b><span>${fmtTime(c.createdAt)}${c.replyTo ? ' · 回复' : ''}</span></div>
-        <button class="btn-like ${c.liked ? 'on' : ''}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">${c.liked ? '♥' : '♡'} ${c.likeCount}</button>
+        <button class="btn-like ${c.liked ? 'on' : ''}" data-like-type="comment" data-like-id="${js(c.nodeId)}" style="margin-left:auto" onclick="doLike('comment', '${js(c.nodeId)}', this)">${c.liked ? '♥' : '♡'} ${c.likeCount}</button>
         <button class="btn-ghost" onclick="showReply('${number}', '${js(c.nodeId)}', '${js(who)}')">回复</button>
         ${admin ? `<button class="btn-ghost" onclick="doPin('comment', '${js(c.nodeId)}', ${!!c.pinned})">${c.pinned ? '取消置顶' : '置顶'}</button>` : ''}
-        ${admin ? `<button class="btn-ghost danger" onclick="doRemove('comment', '${js(c.nodeId)}')">删除</button>` : ''}
+        ${admin || (me && c.author && me.id === c.author.id) ? `<button class="btn-ghost danger" onclick="doRemove('comment', '${js(c.nodeId)}')">删除</button>` : ''}
       </div>
       <div class="comment-body">${renderBody(c.body)}</div>
       <div class="reply-slot" id="reply-${c.nodeId}"></div>
@@ -166,12 +167,12 @@ async function renderDetail(number) {
         <div><b>${post.pinned ? '<span class="pin-tag">置顶</span>' : ''}${esc(post.author?.nickname || post.githubAuthor)}</b><span>${fmtTime(post.createdAt)}</span></div>
         ${post.author && me && me.id === post.author.id ? `<span class="self-tag" style="margin-left:auto">这是你发的帖</span>` : post.author ? `<button class="btn" style="margin-left:auto" onclick="doFollow('${js(post.author.id)}', this)">${following ? '已关注' : '+ 关注'}</button>` : ''}
         ${admin ? `<button class="btn-ghost" onclick="doPin('discussion', '${post.number}', ${!!post.pinned})">${post.pinned ? '取消置顶' : '置顶'}</button>` : ''}
-        ${admin ? `<button class="btn-ghost danger" onclick="doRemove('discussion', '${post.number}')">删除</button>` : ''}
+        ${admin || (me && post.author && me.id === post.author.id) ? `<button class="btn-ghost danger" onclick="doRemove('discussion', '${post.number}')">删除</button>` : ''}
       </div>
       <h1 class="detail-title">${esc(post.title)}</h1>
       <div class="detail-body">${renderBody(post.body)}</div>
       <div class="actions">
-        <button class="btn-like ${post.liked ? 'on' : ''}" onclick="doLike('discussion', '${post.number}', this)">${post.liked ? '♥' : '♡'} ${post.likeCount}</button>
+        <button class="btn-like ${post.liked ? 'on' : ''}" data-like-type="discussion" data-like-id="${post.number}" onclick="doLike('discussion', '${post.number}', this)">${post.liked ? '♥' : '♡'} ${post.likeCount}</button>
         <a class="btn" href="${esc(post.htmlUrl)}" target="_blank" rel="noopener">在 GitHub 查看</a>
       </div>
     </article>
@@ -229,7 +230,7 @@ async function doComment(number) {
 }
 
 async function doLike(type, id, btn) {
-  if (!requireLogin()) return;
+  if (!me) { pendingLike = { type, id }; showAuth(); return; }
   try {
     const r = await api('/api/like', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) });
     btn.classList.toggle('on', r.liked);
@@ -480,22 +481,30 @@ async function submitAuth() {
   if (!id || !password) return (msg.textContent = 'ID 和密码都要填');
   try {
     if (authModeValue === 'reg') {
-      const r = await api('/api/register', {
+      const nickname = $('#fNick').value.trim();
+      if (!nickname) return (msg.textContent = '昵称也要填');
+      await api('/api/register', {
         method: 'POST',
-        body: JSON.stringify({ id, password, nickname: $('#fNick').value.trim() }),
+        body: JSON.stringify({ id, password, nickname }),
       });
       msg.style.color = 'var(--primary)';
-      msg.textContent = r.message;
-      setTimeout(() => setAuthMode('login'), 600);
-      return;
+      msg.textContent = '注册成功，正在登录…';
+      // 注册后自动登录，不再要求手动登录第二遍
     }
+    // 登录（注册成功后走这里自动登录）
     const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
     token = r.token; me = r.user;
     localStorage.setItem('forum_token', token);
-    const info = await api('/api/me');
-    unread = info.unread; isAdmin = info.isAdmin;
+    // 直接用登录接口返回的 isAdmin/unread，不再额外调 /api/me
+    unread = r.unread || 0; isAdmin = !!r.isAdmin;
     closeAuth();
-    render();
+    // 登录前若有点赞意图，登录后自动完成那次点赞
+    await render();
+    if (pendingLike) {
+      const pl = pendingLike; pendingLike = null;
+      const btn = document.querySelector(`.btn-like[data-like-type="${pl.type}"][data-like-id="${pl.id}"]`);
+      if (btn) await doLike(pl.type, pl.id, btn);
+    }
   } catch (e) { msg.textContent = e.message; }
 }
 
