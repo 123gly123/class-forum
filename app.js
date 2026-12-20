@@ -293,12 +293,15 @@ async function doPin(type, id, pinned) {
 // ---------- 用户主页 ----------
 async function openUser(id) { state.userPage = id; state.detail = null; state.tab = 'profile'; render(); }
 async function renderUserPage(id) {
-  const { user, stats } = await api('/api/users/' + encodeURIComponent(id));
-  const [{ posts }, { comments }] = await Promise.all([api('/api/my/posts'), api('/api/my/comments')]);
-  // 用户主页只显示该用户的帖子（用搜索/列表过滤），后端 my 接口是自己的，这里用帖子列表过滤
-  const { posts: allPosts } = await api('/api/posts');
+  const [{ user, stats }, relRes, { posts: allPosts }] = await Promise.all([
+    api('/api/users/' + encodeURIComponent(id)),
+    me ? api('/api/relation?id=' + encodeURIComponent(id)) : Promise.resolve(null),
+    api('/api/posts'),
+  ]);
   const hisPosts = allPosts.filter((p) => p.author?.id === id);
   const isMe = me && me.id === id;
+  const rel = relRes || { iFollow: false, followsMe: false, mutual: false, amAdmin: isAdmin };
+  const canDm = isAdmin || rel.mutual;
   $('#main').innerHTML = `
     <button class="back" onclick="go('home')">← 返回首页</button>
     <div class="card">
@@ -309,7 +312,10 @@ async function renderUserPage(id) {
           ${user.bio ? `<div class="user-bio">${esc(user.bio)}</div>` : ''}
         </div>
         <div class="profile-actions">
-          ${!isMe && me ? `<button class="btn" onclick="doFollow('${js(user.id)}', this)">+ 关注</button>` : ''}
+          ${!isMe && me ? `<button class="btn" onclick="doFollow('${js(user.id)}', this)">${rel.iFollow ? '已关注' : '+ 关注'}</button>` : ''}
+          ${!isMe && me ? (canDm
+            ? `<button class="btn" onclick="dmPerson('${js(user.id)}','${js(user.nickname)}')">私信</button>`
+            : `<button class="btn" onclick="alert('私信需要双方互相关注后才能使用，先互相关注吧')">🔒 私信</button>`) : ''}
           ${isAdmin && !isMe ? `<button class="btn" onclick="adminMsgTo('${js(user.id)}','${js(user.nickname)}')">发消息</button>` : ''}
           ${isMe ? '<button class="btn" onclick="showEditBio()">编辑资料</button>' : ''}
         </div>
@@ -463,6 +469,7 @@ async function throwBottle() {
   } catch (e) { alert(e.message); } finally { unlock('bottleThrow'); }
 }
 function dmFromBottle(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; render(); }
+function dmPerson(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; render(); }
 
 // ---------- 搜索 ----------
 async function renderSearch() {
@@ -762,8 +769,10 @@ async function adminBan(userId, banned) {
 // ---------- 我的 ----------
 async function renderProfile() {
   if (!me) return needLogin();
-  const [postsRes, commentsRes, followingRes] = await Promise.all([api('/api/my/posts'), api('/api/my/comments'), api('/api/following')]);
-  const posts = postsRes.posts, comments = commentsRes.comments, following = followingRes.users;
+  const [postsRes, commentsRes, followingRes, followersRes] = await Promise.all([
+    api('/api/my/posts'), api('/api/my/comments'), api('/api/following'), api('/api/followers'),
+  ]);
+  const posts = postsRes.posts, comments = commentsRes.comments, following = followingRes.users, followers = followersRes.users;
   let content = '';
   if (state.profileTab === 'posts') {
     content = posts.length ? posts.map((p) => `<div class="card post-card" onclick="openPost(${p.discussion_number})">
@@ -774,10 +783,13 @@ async function renderProfile() {
     content = comments.length ? comments.map((c) => `<div class="card">
       <div class="post-foot">评论于帖子 #${c.discussion_number} · ${fmtTime(c.created_at)}</div>
       <div class="comment-body">${esc(excerpt(c.body, 200))}</div></div>`).join('') : '<div class="empty">你还没评论过</div>';
+  } else if (state.profileTab === 'followers') {
+    content = followers.length ? followers.map((u) => `<div class="card post-meta" style="margin-bottom:10px" onclick="openUser('${js(u.id)}')">
+      ${avatar(u, 40)}<div><b>${esc(u.nickname)}${badges(u)}</b><span>@${esc(u.id)}</span></div></div>`).join('') : '<div class="empty">还没有人关注你</div>';
   } else {
-    content = following.length ? following.map((u) => `<div class="card post-meta" style="margin-bottom:10px">
+    content = following.length ? following.map((u) => `<div class="card post-meta" style="margin-bottom:10px" onclick="openUser('${js(u.id)}')">
       ${avatar(u, 40)}<div><b>${esc(u.nickname)}${badges(u)}</b><span>@${esc(u.id)}</span></div>
-      <button class="btn" style="margin-left:auto" onclick="doFollow('${js(u.id)}', this)">已关注</button></div>`).join('') : '<div class="empty">你还没关注任何人</div>';
+      <button class="btn" style="margin-left:auto" onclick="event.stopPropagation();doFollow('${js(u.id)}', this)">已关注</button></div>`).join('') : '<div class="empty">你还没关注任何人</div>';
   }
   const regLabel = me.regNo ? `<span class="reg-no">NO.${me.regNo}</span>` : '';
   $('#main').innerHTML = `
@@ -785,7 +797,7 @@ async function renderProfile() {
       <div class="profile-head">
         ${avatar(me, 64, false)}
         <div><h2>${regLabel}${esc(me.nickname)}${badges(me)}</h2>
-          <div class="profile-stats"><span>@${esc(me.id)}</span><span>${posts.length} 帖</span><span>${comments.length} 评论</span><span>${following.length} 关注</span></div>
+          <div class="profile-stats"><span>@${esc(me.id)}</span><span>${posts.length} 帖</span><span>${comments.length} 评论</span><span>${following.length} 关注</span><span>${followers.length} 粉丝</span></div>
         </div>
         <div class="profile-actions">
           <button class="btn" onclick="go('messages')">查看消息${unread ? ` (${unread})` : ''}</button>
@@ -801,6 +813,7 @@ async function renderProfile() {
       <button class="${state.profileTab === 'posts' ? 'active' : ''}" onclick="switchProfile('posts')">发过的帖</button>
       <button class="${state.profileTab === 'comments' ? 'active' : ''}" onclick="switchProfile('comments')">评过的论</button>
       <button class="${state.profileTab === 'following' ? 'active' : ''}" onclick="switchProfile('following')">关注的人</button>
+      <button class="${state.profileTab === 'followers' ? 'active' : ''}" onclick="switchProfile('followers')">粉丝</button>
     </div>
     ${content}`;
 }
@@ -833,18 +846,67 @@ function showEditBio() {
   const ta = $('#bioInput');
   ta.addEventListener('input', () => { $('#bioCount').textContent = ta.value.length; });
 }
+// 压缩头像：最大边 512px，循环降质量直到 <500KB（允许适度模糊）
+function compressAvatar(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const max = 512;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) { const r = Math.min(max / w, max / h); w = Math.round(w * r); h = Math.round(h * r); }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        let quality = 0.82;
+        for (let i = 0; i < 8; i++) {
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          const bytes = Math.round((dataUrl.length - dataUrl.indexOf(',') - 1) * 3 / 4);
+          if (bytes <= 500 * 1024) {
+            // dataURL 转 File
+            const bin = atob(dataUrl.split(',')[1]);
+            const arr = new Uint8Array(bin.length);
+            for (let j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+            resolve(new File([arr], 'avatar.jpg', { type: 'image/jpeg' }));
+            URL.revokeObjectURL(url);
+            return;
+          }
+          quality -= 0.1;
+          if (quality < 0.1) break;
+        }
+        // 极端情况：再缩小尺寸
+        const canvas2 = document.createElement('canvas');
+        canvas2.width = 256; canvas2.height = 256;
+        canvas2.getContext('2d').drawImage(img, 0, 0, 256, 256);
+        const tiny = canvas2.toDataURL('image/jpeg', 0.6);
+        const bin = atob(tiny.split(',')[1]); const arr = new Uint8Array(bin.length);
+        for (let j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+        resolve(new File([arr], 'avatar.jpg', { type: 'image/jpeg' }));
+        URL.revokeObjectURL(url);
+      } catch (e) { URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
+    img.src = url;
+  });
+}
 async function uploadAvatar(input) {
   const file = input.files[0];
   if (!file) return;
   const msg = $('#editMsg');
-  msg.textContent = '头像上传中…';
+  if (file.size > 1024 * 1024) { msg.style.color = 'var(--danger)'; msg.textContent = '头像原图不能超过 1MB'; input.value = ''; return; }
+  msg.textContent = '头像压缩中…';
   if (!lock('avatar')) { input.value = ''; return; }
   try {
-    const form = new FormData(); form.append('file', file);
+    const small = await compressAvatar(file);
+    msg.textContent = '头像上传中…';
+    const form = new FormData(); form.append('file', small);
     const r = await api('/api/upload', { method: 'POST', body: form });
     await api('/api/avatar', { method: 'POST', body: JSON.stringify({ url: API + r.url }) });
     me.avatar = API + r.url;
-    msg.style.color = 'var(--primary)'; msg.textContent = '头像已更新';
+    msg.style.color = 'var(--primary)'; msg.textContent = '头像已更新（已压缩）';
     renderHeader();
     const box = $('.avatar-edit'); if (box) box.innerHTML = `${avatar(me, 54, false)}<label class="file-btn">更换头像<input type="file" id="avatarInput" accept="image/*" hidden onchange="uploadAvatar(this)"></label>`;
   } catch (e) { msg.textContent = e.message; } finally { unlock('avatar'); input.value = ''; }
