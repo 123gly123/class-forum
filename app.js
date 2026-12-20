@@ -297,10 +297,11 @@ async function doPin(type, id, pinned) {
 // ---------- 用户主页 ----------
 async function openUser(id) { state.userPage = id; state.detail = null; state.tab = 'profile'; render(); }
 async function renderUserPage(id) {
-  const [{ user, stats }, relRes, { posts: allPosts }] = await Promise.all([
+  const [{ user, stats }, relRes, { posts: allPosts }, presRes] = await Promise.all([
     api('/api/users/' + encodeURIComponent(id)),
     me ? api('/api/relation?id=' + encodeURIComponent(id)) : Promise.resolve(null),
     api('/api/posts'),
+    me ? api('/api/presence?id=' + encodeURIComponent(id)) : Promise.resolve(null),
   ]);
   const hisPosts = allPosts.filter((p) => p.author?.id === id);
   const isMe = me && me.id === id;
@@ -313,6 +314,7 @@ async function renderUserPage(id) {
         ${avatar(user, 64, false)}
         <div><h2>${esc(user.nickname)}${badges(user)}</h2>
           <div class="profile-stats"><span>${user.regNo ? 'NO.' + user.regNo : ''}</span><span>@${esc(user.id)}</span><span>${stats.posts} 帖</span><span>${stats.comments} 评论</span><span>${stats.followers} 粉丝</span></div>
+          ${presRes ? `<div class="presence-line">${presenceText(presRes)}</div>` : ''}
           ${user.bio ? `<div class="user-bio">${esc(user.bio)}</div>` : ''}
         </div>
         <div class="profile-actions">
@@ -715,7 +717,7 @@ async function showAdminTools(tab) {
     adminCache = { users: u.users, requests: r.requests, images: im.images, posts: po.posts };
   }
   const { users, requests, images, posts } = adminCache;
-  const tabs = [['msg','发消息'],['gold','金标审核'],['content','内容审核'],['users','用户管理'],['dm','私信记录'],['bottle','漂流瓶记录']];
+  const tabs = [['msg','发消息'],['gold','金标审核'],['content','内容审核'],['users','用户管理'],['presence','在线状态'],['dm','私信记录'],['bottle','漂流瓶记录']];
   let body = '';
   if (adminTab === 'msg') {
     body = `<h3>向用户发消息</h3>
@@ -772,6 +774,8 @@ async function showAdminTools(tab) {
     body = '<div class="loading">加载私信记录…</div>';
   } else if (adminTab === 'bottle') {
     body = '<div class="loading">加载漂流瓶记录…</div>';
+  } else if (adminTab === 'presence') {
+    body = '<div class="loading">加载在线状态…</div>';
   }
   $('#modalRoot').innerHTML = `
     <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
@@ -799,6 +803,21 @@ async function showAdminTools(tab) {
         ${bottles.length ? bottles.map((b) => `<div class="audit-row">
           <span>${esc(b.content)} <small>来自 ${esc(b.sender?.nickname || b.user_id)} · ${fmtTime(b.created_at)} · ${b.viewer_id ? '已被捞' : '漂流中'}</small></span>
         </div>`).join('') : '<div class="hint">暂无漂流瓶</div>'}`;
+    } catch (e) { const box = $('.admin-body'); if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } else if (adminTab === 'presence') {
+    try {
+      const { users } = await api('/api/admin/presence');
+      const box = $('.admin-body');
+      const now = Date.now();
+      if (box) box.innerHTML = `<h3>全员在线状态（管理员可见）</h3>
+        ${users.length ? users.map((u) => {
+          const online = u.online;
+          const txt = online
+            ? `● 在线 · 已上线 ${fmtDuration(now - u.sessionStart)}`
+            : `○ 离线 · 已下线 ${fmtDuration(u.lastSeen ? now - u.lastSeen : 0)}`;
+          const detail = u.sessionStart && u.lastSeen ? `本次在线 ${fmtDuration(u.lastSeen - u.sessionStart)}` : '';
+          return `<div class="audit-row"><span><b>${esc(u.nickname)}</b> (@${esc(u.id)}) <span class="presence ${online ? 'online' : 'offline'}">${txt}</span> <small>${detail}</small></span></div>`;
+        }).join('') : '<div class="hint">暂无用户</div>'}`;
     } catch (e) { const box = $('.admin-body'); if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
 }
@@ -1095,6 +1114,36 @@ async function submitAuth() {
   } catch (e) { msg.textContent = e.message; } finally { unlock('auth'); }
 }
 
+// ---------- 在线状态 ----------
+function fmtDuration(ms) {
+  if (!ms || ms < 0) ms = 0;
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return '不到 1 分钟';
+  if (min < 60) return `${min} 分钟`;
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 24) return m ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d} 天 ${hh} 小时` : `${d} 天`;
+}
+// 心跳：登录后每 60 秒上报一次活跃（后端还有 60 秒节流）
+function startPing() {
+  const doPing = () => { if (token) api('/api/ping', { method: 'POST', body: '{}' }).catch(() => {}); };
+  doPing();
+  setInterval(() => { if (document.visibilityState === 'visible') doPing(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doPing(); });
+}
+// 在线状态文字（用于用户主页）
+function presenceText(p) {
+  if (!p || !p.visible) return '<span class="presence unknown">在线状态仅好友可见</span>';
+  if (p.online) {
+    const dur = fmtDuration((p.serverNow || Date.now()) - p.sessionStart);
+    return `<span class="presence online">● 在线 · 已上线 ${dur}</span>`;
+  }
+  const downMs = p.lastSeen ? ((p.serverNow || Date.now()) - p.lastSeen) : 0;
+  const sessMs = p.sessionStart && p.lastSeen ? (p.lastSeen - p.sessionStart) : 0;
+  return `<span class="presence offline">○ 离线 · 已下线 ${fmtDuration(downMs)}${sessMs ? `（上次在线 ${fmtDuration(sessMs)}）` : ''}</span>`;
+}
+
 // ---------- 启动 ----------
 async function init() {
   if (token) {
@@ -1104,5 +1153,6 @@ async function init() {
   document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => go(b.dataset.tab); });
   await render();
   checkBottleInbox(); // 有漂来的瓶子就弹出
+  startPing(); // 启动在线心跳
 }
 init();
