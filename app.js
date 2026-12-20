@@ -400,7 +400,8 @@ async function renderDm() {
 }
 
 // ---------- 群聊 ----------
-function openGroup(id, name) { groupCurrent = { id, name }; dmCurrent = null; renderDm(); }
+function openGroup(id, name) { groupCurrent = { id, name }; dmCurrent = null; state.tab = 'dm'; state.userPage = null; state.detail = null; renderDm(); }
+function openGroupById(id) { openGroup(id, '群聊'); }
 async function renderGroupChat(g) {
   const [{ messages }, { group }] = await Promise.all([
     api('/api/group/messages?id=' + encodeURIComponent(g.id)),
@@ -641,7 +642,7 @@ async function renderMessages() {
     if (n.type === 'comment') return `${who} 评论了你的帖子`;
     if (n.type === 'reply') return `${who} 回复了你的评论`;
     if (n.type === 'follow') return `${who} 关注了你`;
-    if (n.type === 'mention') return `<b>@提及</b> ${who} 在帖子里 @ 了你：${esc(excerpt(n.extra, 40))}`;
+    if (n.type === 'mention') return `<b>@提及</b> ${who} 在${n.target_type === 'group' ? '群聊' : '帖子'}里 @ 了你：${esc(excerpt(n.extra, 40))}`;
     if (n.type === 'adminmsg') return `<b>管理员消息</b> ${who}：${esc(n.extra)}`;
     if (n.type === 'gold') return `<b>金标申请</b> ${who} 申请认证「${esc(n.extra)}」${isAdmin ? ` <button class="btn mini" onclick="approveFromNotif('${js(n.actor_id)}','${esc(n.extra)}')">审核</button>` : ''}`;
     if (n.type === 'goldok') return `你的金标认证已通过：「${esc(n.extra)}」`;
@@ -655,7 +656,7 @@ async function renderMessages() {
       </div></div>
     <div class="notice-bar">💬 想获得金标认证？在下方或"消息"页点「申请金标认证」，按内置模板填写后@管理员，审核通过即可。详见顶部「说明」。</div>
     ${notifications.length ? notifications.map((n) => `
-      <div class="card notif-item ${n.is_read ? '' : 'unread'}" ${n.target_type === 'discussion' ? `onclick="openPost('${esc(n.target_id)}')" style="cursor:pointer"` : ''}>
+      <div class="card notif-item ${n.is_read ? '' : 'unread'}" ${n.target_type === 'discussion' ? `onclick="openPost('${esc(n.target_id)}')" style="cursor:pointer"` : n.target_type === 'group' ? `onclick="openGroupById('${esc(n.target_id)}')" style="cursor:pointer"` : ''}>
         ${avatar(n.actor, 40)}
         <div class="txt">${text(n)}<div class="time">${fmtTime(n.created_at)}</div></div>
       </div>`).join('') : '<div class="empty">还没有消息</div>'}`;
@@ -806,10 +807,13 @@ async function showAdminTools(tab) {
     } catch (e) { const box = $('.admin-body'); if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   } else if (adminTab === 'presence') {
     try {
-      const { users } = await api('/api/admin/presence');
+      const { users, peak, online } = await api('/api/admin/presence');
       const box = $('.admin-body');
       const now = Date.now();
-      if (box) box.innerHTML = `<h3>全员在线状态（管理员可见）</h3>
+      const peakBar = peak
+        ? `<div class="notice-bar" style="background:#fef3c7;border-color:#fcd34d;color:#92400e">⚡ 高峰期（在线 ${online} 人）：已启用限流 — 私信20/评论5/发帖2/群消息10（群主12）每天，管理员不受限</div>`
+        : `<div class="notice-bar" style="background:#ecfdf5;border-color:#a7f3d0;color:#065f46">✓ 平时（在线 ${online} 人）：不限制，正常使用。达到30人自动进入高峰期，低于20人恢复。</div>`;
+      if (box) box.innerHTML = peakBar + `<h3>全员在线状态（管理员可见）</h3>
         ${users.length ? users.map((u) => {
           const online = u.online;
           const txt = online
@@ -1129,7 +1133,7 @@ function fmtDuration(ms) {
 function startPing() {
   const doPing = () => { if (token) api('/api/ping', { method: 'POST', body: '{}' }).catch(() => {}); };
   doPing();
-  setInterval(() => { if (document.visibilityState === 'visible') doPing(); }, 60000);
+  setInterval(() => { if (document.visibilityState === 'visible') doPing(); }, 3 * 60 * 1000); // 3分钟，省KV额度
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doPing(); });
 }
 // 在线状态文字（用于用户主页）
