@@ -142,6 +142,16 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 .warn { color: var(--danger); }
 .tpl-box { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.7; color: var(--text); margin: 0; user-select: text; }
 .tpl-box.small { font-size: 12px; max-height: 150px; overflow-y: auto; margin-bottom: 12px; }
+.admin-tabs { flex-wrap: wrap; }
+.admin-body { max-height: 50vh; overflow-y: auto; padding-right: 4px; }
+.audit-sub { font-size: 13px; font-weight: 700; color: var(--muted); margin: 14px 0 6px; }
+.audit-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; flex-wrap: wrap; }
+.audit-row > span:first-child { flex: 1; min-width: 120px; word-break: break-word; }
+.audit-row small { color: var(--muted); font-size: 11px; }
+.audit-btns { display: flex; gap: 6px; }
+.audit-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; border: 1px solid var(--border); flex: none; }
+.btn.danger { color: var(--danger); border-color: #fecaca; }
+.btn.danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
 
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
