@@ -206,6 +206,12 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 .group-pick { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 14px; cursor: pointer; border-bottom: 1px solid var(--border); }
 .group-pick:last-child { border-bottom: 0; }
 .group-pick input { width: auto; }
+/* 在线状态 */
+.presence-line { margin-top: 8px; font-size: 13px; }
+.presence { font-weight: 600; }
+.presence.online { color: #16a34a; }
+.presence.offline { color: var(--muted); }
+.presence.unknown { color: var(--muted); font-weight: 400; font-size: 12px; }
 
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
