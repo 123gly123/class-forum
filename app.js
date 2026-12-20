@@ -393,42 +393,62 @@ async function sendDm() {
 // ---------- 漂流瓶 ----------
 async function renderBottle() {
   if (!me) return needLogin();
-  const { bottles: mine } = await api('/api/bottle/mine');
+  const [{ bottles: mine }, { bottles: inbox }] = await Promise.all([api('/api/bottle/mine'), api('/api/bottle/inbox')]);
   $('#main').innerHTML = `
     <div class="page-head"><h1>漂流瓶</h1></div>
     <div class="card bottle-card">
-      <h3>捞一个漂流瓶</h3>
-      <p class="hint">漂流瓶会在扔出后 2 天到 1 周内，随机漂到某个人手里。捞到后能看到是谁扔的，并可以给 TA 发私信。</p>
-      <button class="btn primary" onclick="pickBottle()">捞瓶子</button>
-      <div id="bottleResult"></div>
-    </div>
-    <div class="card bottle-card">
       <h3>扔一个漂流瓶</h3>
+      <p class="hint">写下的内容会在 2 天到 1 周后，随机漂到某个同学手里。对方登录后会自动收到并看到是你扔的。</p>
       <div class="field"><textarea id="bottleInput" maxlength="100" placeholder="写点什么…（最多 100 字）"></textarea>
         <div class="hint" style="text-align:right"><span id="bottleCount">0</span>/100</div></div>
       <button class="btn primary" onclick="throwBottle()">扔出去</button>
     </div>
+    ${inbox.length ? `<div class="card bottle-card">
+      <h3>漂到我这的（${inbox.length}）</h3>
+      ${inbox.map((b) => `<div class="bottle-inbox-item" onclick="showBottlePopup(${JSON.stringify(b).replace(/</g,'&lt;')})">
+        <span class="bottle-emoji">🏺</span><span>一封漂流瓶 · 来自 @${esc(b.sender?.nickname || b.sender?.id || '匿名')}</span>
+      </div>`).join('')}
+    </div>` : ''}
     <h3 class="sec-title">我扔过的（${mine.length}）</h3>
     ${mine.length ? mine.map((b) => `<div class="card bottle-mine">
       <div>${esc(b.content)}</div>
-      <div class="hint">${fmtTime(b.created_at)} · ${b.viewer_id ? '已被 ' + esc(b.viewer_name || '某人') + ' 捞到' : '还在漂流中…'}</div>
+      <div class="hint">${fmtTime(b.created_at)} · ${b.delivered ? (b.seen ? '已被查看' : '已漂出，等待被捞到') : '还在漂流中…'}</div>
     </div>`).join('') : '<div class="empty">你还没扔过漂流瓶</div>'}`;
   const ta = $('#bottleInput'); if (ta) ta.addEventListener('input', () => { $('#bottleCount').textContent = ta.value.length; });
 }
-async function pickBottle() {
-  const box = $('#bottleResult');
-  box.innerHTML = '<div class="hint">捞取中…</div>';
-  if (!lock('bottlePick')) return;
+// 黄色褶皱纸弹出漂流瓶
+function showBottlePopup(b) {
+  const sender = b.sender || {};
+  const canDm = sender.id && sender.id !== me.id;
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask bottle-mask" onclick="if(event.target===this)closeBottlePopup('${js(b.id)}')">
+      <div class="paper-bottle">
+        <div class="paper-fold"></div>
+        <div class="paper-title">🏺 一封漂流瓶</div>
+        <div class="paper-content">${esc(b.content)}</div>
+        <div class="paper-from">—— 来自 @${esc(sender.nickname || sender.id || '匿名')}</div>
+        <div class="paper-actions">
+          ${canDm ? `<button class="btn primary" onclick="dmFromBottleAndClose('${js(b.id)}','${js(sender.id)}','${js(sender.nickname)}')">私信 TA</button>` : ''}
+          <button class="btn" onclick="closeBottlePopup('${js(b.id)}')">收好了</button>
+        </div>
+      </div>
+    </div>`;
+}
+async function closeBottlePopup(id) {
+  $('#modalRoot').innerHTML = '';
+  if (id) { try { await api('/api/bottle/seen', { method: 'POST', body: JSON.stringify({ id }) }); } catch (e) {} }
+}
+async function dmFromBottleAndClose(id, uid, nickname) {
+  await closeBottlePopup(id);
+  dmFromBottle(uid, nickname);
+}
+// 登录后检查收件箱，有漂流瓶就弹出
+async function checkBottleInbox() {
+  if (!me) return;
   try {
-    const r = await api('/api/bottle/pick', { method: 'POST', body: '{}' });
-    if (!r.bottle) { box.innerHTML = `<div class="empty">${esc(r.message)}</div>`; return; }
-    const b = r.bottle;
-    box.innerHTML = `<div class="bottle-found">
-      <div class="bottle-content">${esc(b.content)}</div>
-      <div class="bottle-from">来自 @${esc(b.sender?.nickname || b.sender?.id || '匿名')}
-        ${b.sender && b.sender.id !== me.id ? `<button class="btn mini" onclick="dmFromBottle('${js(b.sender.id)}','${js(b.sender.nickname)}')">私信 TA</button>` : ''}
-      </div></div>`;
-  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; } finally { unlock('bottlePick'); }
+    const { bottles } = await api('/api/bottle/inbox');
+    if (bottles.length) showBottlePopup(bottles[0]); // 一次弹一个，关闭后可再点开
+  } catch (e) { /* 忽略 */ }
 }
 async function throwBottle() {
   const input = $('#bottleInput');
@@ -631,7 +651,7 @@ async function showAdminTools(tab) {
         <button class="btn mini danger" onclick="adminRemoveImage('${js(im.id)}')">删除图片</button>
       </div>`).join('') : '<div class="hint">暂无图片</div>'}`;
   } else if (adminTab === 'users') {
-    body = `<h3>用户管理（禁言 / 封号）</h3>
+    body = `<h3>完整用户列表（共 ${users.length} 人）</h3>
       <div class="field"><label>处罚时长（到期自动解除）</label>
         <select id="admDuration">
           <option value="60">1 分钟</option>
@@ -640,14 +660,22 @@ async function showAdminTools(tab) {
           <option value="86400">1 天</option>
           <option value="0">永久</option>
         </select></div>
-      ${users.map((u) => `<div class="audit-row">
-        <span>${esc(u.nickname)} (@${esc(u.id)})${u.isAdmin ? ' <b class="badge-admin">管理员</b>' : ''}
-          ${u.banned ? ` <b style="color:var(--danger)">已封${u.bannedUntil ? '·' + fmtTime(new Date(u.bannedUntil).toISOString()) + '止' : ''}</b>` : ''}
-          ${u.muted ? ` <b style="color:#b45309">已禁言${u.mutedUntil ? '·' + fmtTime(new Date(u.mutedUntil).toISOString()) + '止' : ''}</b>` : ''}</span>
-        ${u.isAdmin ? '' : `<span class="audit-btns">
-          <button class="btn mini" onclick="adminMute('${js(u.id)}',${!u.muted})">${u.muted ? '解禁' : '禁言'}</button>
-          <button class="btn mini danger" onclick="adminBan('${js(u.id)}',${!u.banned})">${u.banned ? '解封' : '封号'}</button>
-        </span>`}
+      ${users.map((u) => `<div class="admin-user-card">
+        <div class="auc-head">
+          ${avatar(u, 40, false)}
+          <div class="auc-name"><b>${esc(u.nickname)}</b>${u.isAdmin ? ' <span class="badge-admin">管理员</span>' : ''}${u.gold ? ` <span class="badge-gold">V ${esc(u.gold)}</span>` : ''}
+            <div class="auc-sub">@${esc(u.id)} · ${u.regNo ? 'NO.' + u.regNo : ''} · 注册于 ${fmtTime(u.createdAt)}</div>
+          </div>
+        </div>
+        ${u.bio ? `<div class="auc-bio">${esc(u.bio)}</div>` : ''}
+        <div class="auc-status">
+          ${u.banned ? `<b style="color:var(--danger)">已封${u.bannedUntil ? '·至' + fmtTime(new Date(u.bannedUntil).toISOString()) : ''}</b>` : '<span>正常</span>'}
+          ${u.muted ? `<b style="color:#b45309">已禁言${u.mutedUntil ? '·至' + fmtTime(new Date(u.mutedUntil).toISOString()) : ''}</b>` : ''}
+          ${!u.isAdmin ? `<span class="audit-btns">
+            <button class="btn mini" onclick="adminMute('${js(u.id)}',${!u.muted})">${u.muted ? '解禁' : '禁言'}</button>
+            <button class="btn mini danger" onclick="adminBan('${js(u.id)}',${!u.banned})">${u.banned ? '解封' : '封号'}</button>
+          </span>` : ''}
+        </div>
       </div>`).join('')}`;
   } else if (adminTab === 'dm') {
     body = '<div class="loading">加载私信记录…</div>';
@@ -912,6 +940,7 @@ async function submitAuth() {
     unread = r.unread || 0; isAdmin = !!r.isAdmin;
     closeAuth();
     await render();
+    checkBottleInbox(); // 登录后若有漂流瓶立即弹出
     if (pendingLike) {
       const pl = pendingLike; pendingLike = null;
       const btn = document.querySelector(`.btn-like[data-like-type="${pl.type}"][data-like-id="${pl.id}"]`);
@@ -928,5 +957,6 @@ async function init() {
   }
   document.querySelectorAll('#nav button').forEach((b) => { b.onclick = () => go(b.dataset.tab); });
   await render();
+  checkBottleInbox(); // 有漂来的瓶子就弹出
 }
 init();
