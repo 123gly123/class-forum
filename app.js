@@ -101,6 +101,13 @@ function needLogin() {
 function requireLogin() { if (!me) { showAuth(); return false; } return true; }
 
 async function render() {
+  // 进入"我的"页前刷新登录态，确保金标/管理员/头像等审核后的变化立即显示
+  if (me && state.tab === 'profile' && !state.detail && !state.userPage) {
+    try {
+      const info = await api('/api/me');
+      me = info.user; unread = info.unread; isAdmin = info.isAdmin;
+    } catch (e) { /* 保持原状态 */ }
+  }
   renderHeader();
   const main = $('#main');
   main.innerHTML = '<div class="loading">加载中…</div>';
