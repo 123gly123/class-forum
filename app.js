@@ -481,8 +481,18 @@ async function showAdminTools(tab) {
       </div>`).join('') : '<div class="hint">暂无图片</div>'}`;
   } else if (adminTab === 'users') {
     body = `<h3>用户管理（禁言 / 封号）</h3>
+      <div class="field"><label>处罚时长（到期自动解除）</label>
+        <select id="admDuration">
+          <option value="60">1 分钟</option>
+          <option value="300">5 分钟</option>
+          <option value="3600">1 小时</option>
+          <option value="86400">1 天</option>
+          <option value="0">永久</option>
+        </select></div>
       ${users.map((u) => `<div class="audit-row">
-        <span>${esc(u.nickname)} (@${esc(u.id)})${u.isAdmin ? ' <b class="badge-admin">管理员</b>' : ''}${u.banned ? ' <b style="color:var(--danger)">已封</b>' : ''}${u.muted ? ' <b style="color:#b45309">已禁言</b>' : ''}</span>
+        <span>${esc(u.nickname)} (@${esc(u.id)})${u.isAdmin ? ' <b class="badge-admin">管理员</b>' : ''}
+          ${u.banned ? ` <b style="color:var(--danger)">已封${u.bannedUntil ? '·' + fmtTime(new Date(u.bannedUntil).toISOString()) + '止' : ''}</b>` : ''}
+          ${u.muted ? ` <b style="color:#b45309">已禁言${u.mutedUntil ? '·' + fmtTime(new Date(u.mutedUntil).toISOString()) + '止' : ''}</b>` : ''}</span>
         ${u.isAdmin ? '' : `<span class="audit-btns">
           <button class="btn mini" onclick="adminMute('${js(u.id)}',${!u.muted})">${u.muted ? '解禁' : '禁言'}</button>
           <button class="btn mini danger" onclick="adminBan('${js(u.id)}',${!u.banned})">${u.banned ? '解封' : '封号'}</button>
@@ -525,16 +535,25 @@ async function adminRemoveImage(id) {
   try { await api('/api/admin/delete-image', { method: 'POST', body: JSON.stringify({ id }) }); adminRefresh(); }
   catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admi:' + id); }
 }
+function selectedDuration() { return Number($('#admDuration')?.value || 0); }
 async function adminMute(userId, muted) {
   if (!lock('admmute:' + userId)) return;
-  try { await api('/api/admin/mute', { method: 'POST', body: JSON.stringify({ userId, muted }) }); adminRefresh(); }
-  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admmute:' + userId); }
+  const durationSec = muted ? selectedDuration() : 0;
+  try {
+    const r = await api('/api/admin/mute', { method: 'POST', body: JSON.stringify({ userId, muted, durationSec }) });
+    adminRefresh();
+    if (r.until) { const ret = $('#admRet'); if (ret) { ret.style.color='var(--primary)'; ret.textContent = '已禁言，' + fmtTime(new Date(r.until).toISOString()) + ' 自动解除'; } }
+  } catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admmute:' + userId); }
 }
 async function adminBan(userId, banned) {
   if (!confirm(banned ? '确定封号？该用户将无法登录。' : '确定解封？')) return;
   if (!lock('admbn:' + userId)) return;
-  try { await api('/api/admin/ban', { method: 'POST', body: JSON.stringify({ userId, banned }) }); adminRefresh(); }
-  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admbn:' + userId); }
+  const durationSec = banned ? selectedDuration() : 0;
+  try {
+    const r = await api('/api/admin/ban', { method: 'POST', body: JSON.stringify({ userId, banned, durationSec }) });
+    adminRefresh();
+    if (r.until) { const ret = $('#admRet'); if (ret) { ret.style.color='var(--primary)'; ret.textContent = '已封号，' + fmtTime(new Date(r.until).toISOString()) + ' 自动解封'; } }
+  } catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admbn:' + userId); }
 }
 
 // ---------- 我的 ----------
