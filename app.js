@@ -196,11 +196,11 @@ async function renderDetail(number) {
       </div>
     </article>
     <h3 class="sec-title">评论 (${comments.length})</h3>
-    ${roots.length ? roots.map((c) => renderCommentNode(c, number, admin)).join('') : '<div class="empty">还没有评论</div>'}
     <div class="card comment-box">
       <textarea id="commentInput" placeholder="${me ? '说点什么…（支持 @某人）' : '登录后才能评论'}"></textarea>
       <button class="btn primary" onclick="doComment(${number})">发表评论</button>
-    </div>`;
+    </div>
+    ${roots.length ? roots.map((c) => renderCommentNode(c, number, admin)).join('') : '<div class="empty">还没有评论</div>'}`;
 }
 function showReply(number, nodeId, nickname) {
   if (!requireLogin()) return;
@@ -350,22 +350,33 @@ async function sendAdminDirect(userId) {
 
 // ---------- 私信 ----------
 let dmCurrent = null;
+let groupCurrent = null;
 async function renderDm() {
   if (!me) return needLogin();
-  const { conversations, unread } = await api('/api/dm/conversations');
+  // 群聊界面
+  if (groupCurrent) return renderGroupChat(groupCurrent);
+  const [{ conversations, unread }, { groups }] = await Promise.all([
+    api('/api/dm/conversations'), api('/api/group/list'),
+  ]);
   renderHeader();
   const badge = $('#dmBadge');
   if (badge) { badge.textContent = unread > 99 ? '99+' : unread; badge.hidden = unread === 0; }
   if (!dmCurrent) {
     $('#main').innerHTML = `
-      <div class="page-head"><h1>私信</h1></div>
+      <div class="page-head"><h1>私信</h1><button class="btn" onclick="showCreateGroup()">＋ 建群</button></div>
+      ${groups.length ? `<h3 class="sec-title">群聊（${groups.length}）</h3>
+        ${groups.map((g) => `<div class="card conv-item" onclick="openGroup('${js(g.id)}','${js(g.name)}')">
+          <span class="group-avatar">👥</span><div class="conv-txt"><b>${esc(g.name)}</b><span>${g.last ? esc(excerpt(g.last.content, 40)) : '暂无消息'}</span></div>
+          <span class="time">${g.last ? fmtTime(g.last.created_at) : ''}</span>
+        </div>`).join('')}` : ''}
+      <h3 class="sec-title">好友私信</h3>
       ${conversations.length ? conversations.map((c) => `<div class="card conv-item" onclick="openDm('${js(c.id)}','${js(c.user?.nickname||c.id)}')">
         ${avatar(c.user, 44)}<div class="conv-txt"><b>${esc(c.user?.nickname || c.id)}</b><span>${esc(excerpt(c.last.content, 40))}</span></div>
         <span class="time">${fmtTime(c.last.created_at)}</span>
       </div>`).join('') : '<div class="empty">还没有私信。可以在漂流瓶里给对方发私信，或让管理员给你发消息。</div>'}`;
     return;
   }
-  // 聊天窗口
+  // 单人聊天窗口
   const { messages } = await api('/api/dm/list?user=' + encodeURIComponent(dmCurrent.id));
   $('#main').innerHTML = `
     <button class="back" onclick="dmCurrent=null;renderDm()">← 返回私信列表</button>
@@ -380,6 +391,75 @@ async function renderDm() {
       <button class="btn primary" onclick="sendDm()">发送</button>
     </div>`;
   const box = $('.chat-box'); if (box) box.scrollTop = box.scrollHeight;
+}
+
+// ---------- 群聊 ----------
+function openGroup(id, name) { groupCurrent = { id, name }; dmCurrent = null; renderDm(); }
+async function renderGroupChat(g) {
+  const [{ messages }, { group }] = await Promise.all([
+    api('/api/group/messages?id=' + encodeURIComponent(g.id)),
+    api('/api/group/detail?id=' + encodeURIComponent(g.id)),
+  ]);
+  const members = group.members || [];
+  $('#main').innerHTML = `
+    <button class="back" onclick="groupCurrent=null;renderDm()">← 返回私信列表</button>
+    <div class="page-head"><h1>${esc(group.name)}</h1><span class="hint">${members.length} 人</span></div>
+    <div class="group-members">${members.map((m) => `<span class="group-member" onclick="openUser('${js(m.id)}')">${esc(m.nickname)}</span>`).join('')}</div>
+    <div class="chat-box">
+      ${messages.length ? messages.map((m) => `<div class="chat-msg ${m.from === me.id ? 'mine' : ''}">
+        <div class="chat-author">${esc(m.user?.nickname || m.from)}</div>
+        <div class="chat-bubble">${esc(m.content)}</div><div class="chat-time">${fmtTime(m.created_at)}</div>
+      </div>`).join('') : '<div class="empty">还没有消息，说第一句吧</div>'}
+    </div>
+    <div class="chat-compose">
+      <input type="text" id="groupInput" maxlength="500" placeholder="输入消息…" onkeydown="if(event.key==='Enter')sendGroupMsg()">
+      <button class="btn primary" onclick="sendGroupMsg()">发送</button>
+    </div>`;
+  const box = $('.chat-box'); if (box) box.scrollTop = box.scrollHeight;
+}
+async function sendGroupMsg() {
+  if (!groupCurrent) return;
+  const input = $('#groupInput');
+  const content = input.value.trim();
+  if (!content) return;
+  if (!lock('groupsend')) return;
+  try {
+    await api('/api/group/send', { method: 'POST', body: JSON.stringify({ id: groupCurrent.id, content }) });
+    input.value = '';
+    await renderGroupChat(groupCurrent);
+    const box = $('.chat-box'); if (box) box.scrollTop = box.scrollHeight;
+  } catch (e) { alert(e.message); } finally { unlock('groupsend'); }
+}
+async function showCreateGroup() {
+  const { users } = await api('/api/users');
+  const others = users.filter((u) => u.id !== me.id);
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
+      <h2>建群</h2>
+      <div class="field"><label>群名称（可选，默认"新群聊"）</label><input type="text" id="groupName" maxlength="30" placeholder="输入群名…"></div>
+      <div class="field"><label>选择好友（至少 1 人）</label>
+        <div class="group-pick-list">
+          ${others.map((u) => `<label class="group-pick"><input type="checkbox" value="${esc(u.id)}"> ${avatar(u, 28, false)} ${esc(u.nickname)} (@${esc(u.id)})</label>`).join('') || '<div class="hint">还没有其他用户</div>'}
+        </div>
+      </div>
+      <div id="groupRet" class="hint"></div>
+      <button class="btn primary" onclick="createGroup()">建群</button>
+      <button class="btn" style="margin-top:8px" onclick="closeAuth()">取消</button>
+    </div></div>`;
+}
+async function createGroup() {
+  const ret = $('#groupRet');
+  const members = [...document.querySelectorAll('.group-pick input:checked')].map((i) => i.value);
+  if (!members.length) return (ret.textContent = '请至少选择一位好友');
+  const name = $('#groupName').value.trim() || '新群聊';
+  if (!lock('groupcreate')) return;
+  try {
+    const r = await api('/api/group/create', { method: 'POST', body: JSON.stringify({ name, members }) });
+    closeAuth();
+    groupCurrent = { id: r.id, name }; dmCurrent = null;
+    state.tab = 'dm'; state.userPage = null; state.detail = null;
+    await render();
+  } catch (e) { ret.textContent = e.message; } finally { unlock('groupcreate'); }
 }
 function openDm(id, nickname) { dmCurrent = { id, nickname }; renderDm(); }
 async function sendDm() {
@@ -468,8 +548,8 @@ async function throwBottle() {
     renderBottle();
   } catch (e) { alert(e.message); } finally { unlock('bottleThrow'); }
 }
-function dmFromBottle(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; render(); }
-function dmPerson(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; render(); }
+function dmFromBottle(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; state.userPage = null; state.detail = null; render(); }
+function dmPerson(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; state.userPage = null; state.detail = null; render(); }
 
 // ---------- 搜索 ----------
 async function renderSearch() {
