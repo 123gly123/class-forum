@@ -175,6 +175,27 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 .bottle-from { margin-top: 10px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bottle-mine { font-size: 14px; }
 .bottle-mine .hint { margin-top: 6px; font-size: 12px; }
+.bottle-inbox-item { display: flex; align-items: center; gap: 10px; padding: 12px; background: #fffbeb; border: 1px dashed #f5a623; border-radius: 8px; cursor: pointer; margin-bottom: 8px; font-size: 14px; }
+.bottle-inbox-item:hover { background: #fef3c7; }
+.bottle-emoji { font-size: 22px; }
+/* 黄色褶皱纸漂流瓶弹窗 */
+.bottle-mask { background: rgba(60,40,10,.55); }
+.paper-bottle { position: relative; width: 100%; max-width: 340px; padding: 30px 26px 22px; color: #5a3a00; font-family: "Kaiti SC", "STKaiti", "KaiTi", serif; background: repeating-linear-gradient(0deg,#fde68a,#fde68a 22px,#fcd34d 22px,#fcd34d 23px); border-radius: 3px 12px 4px 10px; box-shadow: 0 18px 50px rgba(0,0,0,.3), inset 0 0 40px rgba(180,120,0,.15); transform: rotate(-1deg); }
+.paper-bottle::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 12px; background: linear-gradient(180deg,rgba(160,110,0,.25),transparent); clip-path: polygon(0 0,8% 100%,20% 10%,32% 100%,45% 5%,58% 100%,72% 8%,85% 100%,100% 0); }
+.paper-fold { position: absolute; top: 0; right: 0; width: 0; height: 0; border-style: solid; border-width: 0 34px 34px 0; border-color: transparent #f59e0b transparent transparent; filter: drop-shadow(-2px 2px 1px rgba(120,80,0,.25)); }
+.paper-title { font-size: 18px; font-weight: 800; margin-bottom: 14px; text-align: center; }
+.paper-content { font-size: 17px; line-height: 1.8; min-height: 60px; word-break: break-word; text-align: center; padding: 6px 0; }
+.paper-from { margin-top: 14px; font-size: 14px; text-align: right; opacity: .85; }
+.paper-actions { margin-top: 20px; display: flex; gap: 8px; justify-content: center; }
+.paper-actions .btn { background: rgba(255,255,255,.7); border-color: #d19a00; color: #7a5200; }
+.paper-actions .btn.primary { background: #d19a00; color: #fff; border-color: #d19a00; }
+/* 管理员完整用户卡片 */
+.admin-user-card { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.auc-head { display: flex; align-items: center; gap: 10px; }
+.auc-name { font-size: 14px; min-width: 0; }
+.auc-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.auc-bio { font-size: 12px; color: var(--muted); margin: 8px 0 0 50px; word-break: break-word; }
+.auc-status { display: flex; align-items: center; gap: 10px; margin: 8px 0 0 50px; font-size: 12px; flex-wrap: wrap; }
 
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
