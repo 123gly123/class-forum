@@ -83,7 +83,11 @@ async function api(path, opts = {}) {
   }
   return data;
 }
-function logoutLocal() { token = ''; me = null; unread = 0; isAdmin = false; localStorage.removeItem('forum_token'); }
+function logoutLocal() {
+  token = ''; me = null; unread = 0; isAdmin = false;
+  try { dmCurrent = null; groupCurrent = null; pendingLike = null; } catch (e) {}
+  localStorage.removeItem('forum_token');
+}
 
 function renderHeader() {
   $('#userArea').innerHTML = me
