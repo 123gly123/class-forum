@@ -118,6 +118,8 @@ async function render() {
     if (state.tab === 'search') return renderSearch();
     if (state.tab === 'post') return renderCompose();
     if (state.tab === 'messages') return renderMessages();
+    if (state.tab === 'dm') return renderDm();
+    if (state.tab === 'bottle') return renderBottle();
     if (state.tab === 'profile') return renderProfile();
     if (state.tab === 'help') return renderHelp();
   } catch (e) {
@@ -308,6 +310,7 @@ async function renderUserPage(id) {
         </div>
         <div class="profile-actions">
           ${!isMe && me ? `<button class="btn" onclick="doFollow('${js(user.id)}', this)">+ 关注</button>` : ''}
+          ${isAdmin && !isMe ? `<button class="btn" onclick="adminMsgTo('${js(user.id)}','${js(user.nickname)}')">发消息</button>` : ''}
           ${isMe ? '<button class="btn" onclick="showEditBio()">编辑资料</button>' : ''}
         </div>
       </div>
@@ -315,6 +318,131 @@ async function renderUserPage(id) {
     <h3 class="sec-title">TA 发的帖</h3>
     ${hisPosts.length ? hisPosts.map((p) => postCard(p, 36)).join('') : '<div class="empty">还没发过帖</div>'}`;
 }
+
+// 管理员从用户主页直接发消息
+function adminMsgTo(userId, nickname) {
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal">
+      <h2>发消息给 ${esc(nickname)}</h2>
+      <div class="field"><label>消息内容</label><textarea id="admDirectMsg" placeholder="输入消息…"></textarea></div>
+      <div id="admDirectRet" class="hint"></div>
+      <button class="btn primary" onclick="sendAdminDirect('${js(userId)}')">发送</button>
+      <button class="btn" style="margin-top:8px" onclick="closeAuth()">关闭</button>
+    </div></div>`;
+}
+async function sendAdminDirect(userId) {
+  const ret = $('#admDirectRet');
+  const content = $('#admDirectMsg').value.trim();
+  if (!content) return (ret.textContent = '消息内容不能为空');
+  if (!lock('adminDirect')) return;
+  try {
+    await api('/api/admin/message', { method: 'POST', body: JSON.stringify({ userId, content }) });
+    ret.style.color = 'var(--primary)'; ret.textContent = '已发送';
+    $('#admDirectMsg').value = '';
+  } catch (e) { ret.textContent = e.message; } finally { unlock('adminDirect'); }
+}
+
+// ---------- 私信 ----------
+let dmCurrent = null;
+async function renderDm() {
+  if (!me) return needLogin();
+  const { conversations, unread } = await api('/api/dm/conversations');
+  renderHeader();
+  const badge = $('#dmBadge');
+  if (badge) { badge.textContent = unread > 99 ? '99+' : unread; badge.hidden = unread === 0; }
+  if (!dmCurrent) {
+    $('#main').innerHTML = `
+      <div class="page-head"><h1>私信</h1></div>
+      ${conversations.length ? conversations.map((c) => `<div class="card conv-item" onclick="openDm('${js(c.id)}','${js(c.user?.nickname||c.id)}')">
+        ${avatar(c.user, 44)}<div class="conv-txt"><b>${esc(c.user?.nickname || c.id)}</b><span>${esc(excerpt(c.last.content, 40))}</span></div>
+        <span class="time">${fmtTime(c.last.created_at)}</span>
+      </div>`).join('') : '<div class="empty">还没有私信。可以在漂流瓶里给对方发私信，或让管理员给你发消息。</div>'}`;
+    return;
+  }
+  // 聊天窗口
+  const { messages } = await api('/api/dm/list?user=' + encodeURIComponent(dmCurrent.id));
+  $('#main').innerHTML = `
+    <button class="back" onclick="dmCurrent=null;renderDm()">← 返回私信列表</button>
+    <div class="page-head"><h1>与 ${esc(dmCurrent.nickname)} 的私信</h1></div>
+    <div class="chat-box">
+      ${messages.length ? messages.map((m) => `<div class="chat-msg ${m.from === me.id ? 'mine' : ''}">
+        <div class="chat-bubble">${esc(m.content)}</div><div class="chat-time">${fmtTime(m.created_at)}</div>
+      </div>`).join('') : '<div class="empty">还没有消息，发第一条吧</div>'}
+    </div>
+    <div class="chat-compose">
+      <input type="text" id="dmInput" maxlength="500" placeholder="输入私信…" onkeydown="if(event.key==='Enter')sendDm()">
+      <button class="btn primary" onclick="sendDm()">发送</button>
+    </div>`;
+  const box = $('.chat-box'); if (box) box.scrollTop = box.scrollHeight;
+}
+function openDm(id, nickname) { dmCurrent = { id, nickname }; renderDm(); }
+async function sendDm() {
+  if (!dmCurrent) return;
+  const input = $('#dmInput');
+  const content = input.value.trim();
+  if (!content) return;
+  if (!lock('dmsend')) return;
+  try {
+    await api('/api/dm/send', { method: 'POST', body: JSON.stringify({ to: dmCurrent.id, content }) });
+    input.value = '';
+    await renderDm();
+    const box = $('.chat-box'); if (box) box.scrollTop = box.scrollHeight;
+  } catch (e) { alert(e.message); } finally { unlock('dmsend'); }
+}
+
+// ---------- 漂流瓶 ----------
+async function renderBottle() {
+  if (!me) return needLogin();
+  const { bottles: mine } = await api('/api/bottle/mine');
+  $('#main').innerHTML = `
+    <div class="page-head"><h1>漂流瓶</h1></div>
+    <div class="card bottle-card">
+      <h3>捞一个漂流瓶</h3>
+      <p class="hint">漂流瓶会在扔出后 2 天到 1 周内，随机漂到某个人手里。捞到后能看到是谁扔的，并可以给 TA 发私信。</p>
+      <button class="btn primary" onclick="pickBottle()">捞瓶子</button>
+      <div id="bottleResult"></div>
+    </div>
+    <div class="card bottle-card">
+      <h3>扔一个漂流瓶</h3>
+      <div class="field"><textarea id="bottleInput" maxlength="100" placeholder="写点什么…（最多 100 字）"></textarea>
+        <div class="hint" style="text-align:right"><span id="bottleCount">0</span>/100</div></div>
+      <button class="btn primary" onclick="throwBottle()">扔出去</button>
+    </div>
+    <h3 class="sec-title">我扔过的（${mine.length}）</h3>
+    ${mine.length ? mine.map((b) => `<div class="card bottle-mine">
+      <div>${esc(b.content)}</div>
+      <div class="hint">${fmtTime(b.created_at)} · ${b.viewer_id ? '已被 ' + esc(b.viewer_name || '某人') + ' 捞到' : '还在漂流中…'}</div>
+    </div>`).join('') : '<div class="empty">你还没扔过漂流瓶</div>'}`;
+  const ta = $('#bottleInput'); if (ta) ta.addEventListener('input', () => { $('#bottleCount').textContent = ta.value.length; });
+}
+async function pickBottle() {
+  const box = $('#bottleResult');
+  box.innerHTML = '<div class="hint">捞取中…</div>';
+  if (!lock('bottlePick')) return;
+  try {
+    const r = await api('/api/bottle/pick', { method: 'POST', body: '{}' });
+    if (!r.bottle) { box.innerHTML = `<div class="empty">${esc(r.message)}</div>`; return; }
+    const b = r.bottle;
+    box.innerHTML = `<div class="bottle-found">
+      <div class="bottle-content">${esc(b.content)}</div>
+      <div class="bottle-from">来自 @${esc(b.sender?.nickname || b.sender?.id || '匿名')}
+        ${b.sender && b.sender.id !== me.id ? `<button class="btn mini" onclick="dmFromBottle('${js(b.sender.id)}','${js(b.sender.nickname)}')">私信 TA</button>` : ''}
+      </div></div>`;
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; } finally { unlock('bottlePick'); }
+}
+async function throwBottle() {
+  const input = $('#bottleInput');
+  const content = input.value.trim();
+  if (!content) return alert('写点内容再扔');
+  if (!lock('bottleThrow')) return;
+  try {
+    await api('/api/bottle/throw', { method: 'POST', body: JSON.stringify({ content }) });
+    input.value = ''; $('#bottleCount').textContent = '0';
+    alert('漂流瓶已扔出，2 天到 1 周内会漂到某个人手里');
+    renderBottle();
+  } catch (e) { alert(e.message); } finally { unlock('bottleThrow'); }
+}
+function dmFromBottle(id, nickname) { dmCurrent = { id, nickname }; state.tab = 'dm'; render(); }
 
 // ---------- 搜索 ----------
 async function renderSearch() {
@@ -476,7 +604,7 @@ async function showAdminTools(tab) {
     adminCache = { users: u.users, requests: r.requests, images: im.images, posts: po.posts };
   }
   const { users, requests, images, posts } = adminCache;
-  const tabs = [['msg','发消息'],['gold','金标审核'],['content','内容审核'],['users','用户管理']];
+  const tabs = [['msg','发消息'],['gold','金标审核'],['content','内容审核'],['users','用户管理'],['dm','私信记录'],['bottle','漂流瓶记录']];
   let body = '';
   if (adminTab === 'msg') {
     body = `<h3>向用户发消息</h3>
@@ -521,6 +649,10 @@ async function showAdminTools(tab) {
           <button class="btn mini danger" onclick="adminBan('${js(u.id)}',${!u.banned})">${u.banned ? '解封' : '封号'}</button>
         </span>`}
       </div>`).join('')}`;
+  } else if (adminTab === 'dm') {
+    body = '<div class="loading">加载私信记录…</div>';
+  } else if (adminTab === 'bottle') {
+    body = '<div class="loading">加载漂流瓶记录…</div>';
   }
   $('#modalRoot').innerHTML = `
     <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
@@ -530,6 +662,26 @@ async function showAdminTools(tab) {
       <div id="admRet" class="hint"></div>
       <button class="btn" style="margin-top:14px" onclick="closeAuth()">关闭</button>
     </div></div>`;
+  // 私信记录 / 漂流瓶记录：异步加载完整数据
+  if (adminTab === 'dm') {
+    try {
+      const { messages } = await api('/api/admin/dm/all');
+      const box = $('.admin-body');
+      if (box) box.innerHTML = `<h3>全部私信记录（管理员可见完整内容，共 ${messages.length} 条）</h3>
+        ${messages.length ? messages.map((m) => `<div class="audit-row">
+          <span><b>${esc(m.fromUser?.nickname || m.from)}</b> → @${esc(m.to)}：${esc(m.content)} <small>${fmtTime(m.created_at)}</small></span>
+        </div>`).join('') : '<div class="hint">暂无私信</div>'}`;
+    } catch (e) { const box = $('.admin-body'); if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  } else if (adminTab === 'bottle') {
+    try {
+      const { bottles } = await api('/api/admin/bottles');
+      const box = $('.admin-body');
+      if (box) box.innerHTML = `<h3>全部漂流瓶（共 ${bottles.length} 个）</h3>
+        ${bottles.length ? bottles.map((b) => `<div class="audit-row">
+          <span>${esc(b.content)} <small>来自 ${esc(b.sender?.nickname || b.user_id)} · ${fmtTime(b.created_at)} · ${b.viewer_id ? '已被捞' : '漂流中'}</small></span>
+        </div>`).join('') : '<div class="hint">暂无漂流瓶</div>'}`;
+    } catch (e) { const box = $('.admin-body'); if (box) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
 }
 function adminRefresh() { adminCache = null; showAdminTools(adminTab); }
 async function sendAdminMsg() {
