@@ -408,13 +408,13 @@ function renderHelp() {
     <div class="page-head"><h1>使用说明</h1></div>
     <div class="card help-card">
       <h3>班级论坛使用说明</h3>
-      <p>这是一个只属于我们班的小论坛。<b>所有内容都存在自己的服务器里，不会放到 GitHub 公开区。</b></p>
+      <p>这是一个可以自由交流的小论坛，欢迎任何人加入。<b>所有内容都存在自己的服务器里，不会放到 GitHub 公开区。</b></p>
       <ul class="help-list">
-        <li><b>发帖 / 评论</b>：顶部「发帖」发新帖；帖子详情里可评论、可点「回复」进行楼中楼对话，正文里输入 <span class="at">@昵称</span> 可以提醒对方。</li>
+        <li><b>发帖 / 评论</b>：顶部「发帖」发新帖；帖子详情里可评论、可点「回复」进行楼中楼对话，正文里输入 <span class="at">@昵称</span> 可以提醒对方。发帖直接发布，无需等待审核。</li>
         <li><b>头像</b>：「我的 → 编辑资料」里更换头像；点别人的头像可进入 TA 的主页。</li>
         <li><b>点赞 / 关注 / 置顶</b>：爱心点赞、关注发帖人；管理员可置顶帖子和评论。</li>
         <li><b>消息</b>：有人赞你、评论你、回复你、@你、关注你，或管理员发消息给你，都会显示在「消息」里。</li>
-        <li><b>管理员</b>：名字旁有醒目的橙红「管理员」标识，可用「管理员工具」给任意用户发消息、审核金标申请。</li>
+        <li><b>管理员</b>：名字旁有醒目的浅蓝「管理员」标识，拥有最高权限，负责日常审核——可用「管理员工具」删除不合规的帖子、评论和图片，给任意用户发消息，审核金标申请，以及对违规用户禁言或封号。</li>
       </ul>
     </div>
     <div class="card help-card">
@@ -440,26 +440,65 @@ function fillTemplate() {
   setTimeout(() => { const inp = $('#goldText'); if (inp) inp.focus(); }, 50);
 }
 
-// ---------- 管理员工具（发消息 + 金标审核）----------
-async function showAdminTools() {
+// ---------- 管理员工具（消息 / 金标 / 内容审核 / 用户管理）----------
+let adminTab = 'msg';
+let adminCache = null;
+async function showAdminTools(tab) {
   if (!isAdmin) return;
-  const [{ users }, { requests }] = await Promise.all([api('/api/users'), api('/api/gold/requests')]);
-  $('#modalRoot').innerHTML = `
-    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
-      <h2>管理员工具</h2>
-      <h3>向用户发消息</h3>
+  if (tab) adminTab = tab;
+  if (!adminCache) {
+    const [u, r, im, po] = await Promise.all([
+      api('/api/users'), api('/api/gold/requests'), api('/api/admin/images'), api('/api/admin/posts'),
+    ]);
+    adminCache = { users: u.users, requests: r.requests, images: im.images, posts: po.posts };
+  }
+  const { users, requests, images, posts } = adminCache;
+  const tabs = [['msg','发消息'],['gold','金标审核'],['content','内容审核'],['users','用户管理']];
+  let body = '';
+  if (adminTab === 'msg') {
+    body = `<h3>向用户发消息</h3>
       <div class="field"><label>选择用户</label><select id="admUser">${users.map((u) => `<option value="${esc(u.id)}">${esc(u.nickname)} (@${esc(u.id)})</option>`).join('')}</select></div>
       <div class="field"><label>消息内容</label><textarea id="admMsg" placeholder="输入要发送的消息…"></textarea></div>
-      <button class="btn primary" onclick="sendAdminMsg()">发送</button>
-      <h3 style="margin-top:20px">金标认证申请</h3>
+      <button class="btn primary" onclick="sendAdminMsg()">发送</button>`;
+  } else if (adminTab === 'gold') {
+    body = `<h3>金标认证申请</h3>
       ${requests.length ? requests.map((r) => `<div class="gold-req">
         <b>${esc(r.user?.nickname || r.user_id)}</b> 申请「${esc(r.text)}」 <span class="hint">${r.status === 'approved' ? '已通过' : '待审核'}</span>
         ${r.status !== 'approved' ? `<button class="btn mini" onclick="approveGold('${js(r.id)}')">通过</button>` : ''}
-      </div>`).join('') : '<div class="hint">暂无申请</div>'}
+      </div>`).join('') : '<div class="hint">暂无申请</div>'}`;
+  } else if (adminTab === 'content') {
+    body = `<h3>内容审核（发现不合规立即删除）</h3>
+      <div class="audit-sub">帖子（${posts.length}）</div>
+      ${posts.length ? posts.map((p) => `<div class="audit-row">
+        <span>#${p.number} ${esc(p.title)} <small>by ${esc(p.author?.nickname || '?')} · ${fmtTime(p.createdAt)}</small></span>
+        <button class="btn mini danger" onclick="adminRemove('discussion','${p.number}')">删除</button>
+      </div>`).join('') : '<div class="hint">暂无帖子</div>'}
+      <div class="audit-sub">图片（${images.length}）</div>
+      ${images.length ? images.map((im) => `<div class="audit-row">
+        <img src="${API}${esc(im.id.startsWith('im') ? '/api/img/' + im.id : '')}" class="audit-thumb" alt="">
+        <span>${esc(im.user?.nickname || '?')} · ${fmtTime(im.created_at)}</span>
+        <button class="btn mini danger" onclick="adminRemoveImage('${js(im.id)}')">删除图片</button>
+      </div>`).join('') : '<div class="hint">暂无图片</div>'}`;
+  } else if (adminTab === 'users') {
+    body = `<h3>用户管理（禁言 / 封号）</h3>
+      ${users.map((u) => `<div class="audit-row">
+        <span>${esc(u.nickname)} (@${esc(u.id)})${u.isAdmin ? ' <b class="badge-admin">管理员</b>' : ''}${u.banned ? ' <b style="color:var(--danger)">已封</b>' : ''}${u.muted ? ' <b style="color:#b45309">已禁言</b>' : ''}</span>
+        ${u.isAdmin ? '' : `<span class="audit-btns">
+          <button class="btn mini" onclick="adminMute('${js(u.id)}',${!u.muted})">${u.muted ? '解禁' : '禁言'}</button>
+          <button class="btn mini danger" onclick="adminBan('${js(u.id)}',${!u.banned})">${u.banned ? '解封' : '封号'}</button>
+        </span>`}
+      </div>`).join('')}`;
+  }
+  $('#modalRoot').innerHTML = `
+    <div class="modal-mask" onclick="if(event.target===this)closeAuth()"><div class="modal wide">
+      <h2>管理员工具</h2>
+      <div class="tabs admin-tabs">${tabs.map(([k,label]) => `<button class="${adminTab===k?'active':''}" onclick="showAdminTools('${k}')">${label}</button>`).join('')}</div>
+      <div class="admin-body">${body}</div>
       <div id="admRet" class="hint"></div>
       <button class="btn" style="margin-top:14px" onclick="closeAuth()">关闭</button>
     </div></div>`;
 }
+function adminRefresh() { adminCache = null; showAdminTools(adminTab); }
 async function sendAdminMsg() {
   const ret = $('#admRet');
   if (!lock('admmsg')) return;
@@ -471,8 +510,31 @@ async function sendAdminMsg() {
 }
 async function approveGold(rid) {
   if (!lock('gold:' + rid)) return;
-  try { await api('/api/gold/approve', { method: 'POST', body: JSON.stringify({ requestId: rid }) }); showAdminTools(); }
+  try { await api('/api/gold/approve', { method: 'POST', body: JSON.stringify({ requestId: rid }) }); adminRefresh(); }
   catch (e) { $('#admRet').textContent = e.message; } finally { unlock('gold:' + rid); }
+}
+async function adminRemove(type, id) {
+  if (!confirm('确定删除？此操作不可恢复。')) return;
+  if (!lock('admremove:' + id)) return;
+  try { await api('/api/remove', { method: 'POST', body: JSON.stringify({ targetType: type, targetId: id }) }); adminRefresh(); }
+  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admremove:' + id); }
+}
+async function adminRemoveImage(id) {
+  if (!confirm('确定删除这张图片？')) return;
+  if (!lock('admi:' + id)) return;
+  try { await api('/api/admin/delete-image', { method: 'POST', body: JSON.stringify({ id }) }); adminRefresh(); }
+  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admi:' + id); }
+}
+async function adminMute(userId, muted) {
+  if (!lock('admmute:' + userId)) return;
+  try { await api('/api/admin/mute', { method: 'POST', body: JSON.stringify({ userId, muted }) }); adminRefresh(); }
+  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admmute:' + userId); }
+}
+async function adminBan(userId, banned) {
+  if (!confirm(banned ? '确定封号？该用户将无法登录。' : '确定解封？')) return;
+  if (!lock('admbn:' + userId)) return;
+  try { await api('/api/admin/ban', { method: 'POST', body: JSON.stringify({ userId, banned }) }); adminRefresh(); }
+  catch (e) { $('#admRet').textContent = e.message; } finally { unlock('admbn:' + userId); }
 }
 
 // ---------- 我的 ----------
