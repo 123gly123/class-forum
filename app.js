@@ -28,13 +28,29 @@ function colorOf(name) {
   for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return colors[h % colors.length];
 }
+// 图片加载失败时回退为字母头像，避免出现裂图
+function avatarFallback(el, name, size, color) {
+  if (el.dataset.fallback) return; // 防止 onerror 循环
+  el.dataset.fallback = '1';
+  const span = document.createElement('span');
+  span.className = el.className;
+  span.style.cssText = `width:${size}px;height:${size}px;background:${color}`;
+  if (el.getAttribute('onclick')) span.setAttribute('onclick', el.getAttribute('onclick'));
+  if (el.style.cursor) span.style.cursor = el.style.cursor;
+  span.textContent = String(name || '?').slice(0, 1);
+  el.replaceWith(span);
+}
 function avatar(user, size = 40, clickable = true) {
   const name = user?.nickname || '?';
   const canClick = clickable && !!user?.id;
   const id = canClick ? ` onclick="event.stopPropagation();openUser('${js(user.id)}')" style="cursor:pointer"` : '';
   const cls = canClick ? 'avatar clickable' : 'avatar';
-  if (user?.avatar) return `<img class="${cls}" style="width:${size}px;height:${size}px"${id} src="${esc(user.avatar)}" alt="">`;
-  return `<span class="${cls}" style="width:${size}px;height:${size}px;background:${colorOf(name)}"${id}>${esc(name.slice(0, 1))}</span>`;
+  const color = colorOf(name);
+  if (user?.avatar) {
+    const onerror = `onerror="avatarFallback(this,'${js(name)}',${size},'${color}')"`;
+    return `<img class="${cls}" style="width:${size}px;height:${size}px"${id} src="${esc(user.avatar)}" ${onerror} alt="">`;
+  }
+  return `<span class="${cls}" style="width:${size}px;height:${size}px;background:${color}"${id}>${esc(name.slice(0, 1))}</span>`;
 }
 // 名称旁：管理员标识 + 金标 V
 function badges(user) {
@@ -723,13 +739,15 @@ async function submitAuth() {
   if (!id || !password) return (msg.textContent = 'ID 和密码都要填');
   if (!lock('auth')) return;
   try {
+    let r;
     if (authModeValue === 'reg') {
       const nickname = $('#fNick').value.trim();
       if (!nickname) return (msg.textContent = '昵称也要填');
-      await api('/api/register', { method: 'POST', body: JSON.stringify({ id, password, nickname }) });
-      msg.style.color = 'var(--primary)'; msg.textContent = '注册成功，正在登录…';
+      // 注册接口已直接返回 token，一步到位进入账号
+      r = await api('/api/register', { method: 'POST', body: JSON.stringify({ id, password, nickname }) });
+    } else {
+      r = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
     }
-    const r = await api('/api/login', { method: 'POST', body: JSON.stringify({ id, password }) });
     token = r.token; me = r.user;
     localStorage.setItem('forum_token', token);
     unread = r.unread || 0; isAdmin = !!r.isAdmin;
