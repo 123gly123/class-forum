@@ -15,14 +15,16 @@
 body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.6; }
 
 .topbar { position: sticky; top: 0; z-index: 20; background: #fff; border-bottom: 1px solid var(--border); }
-.topbar-inner { max-width: 860px; margin: 0 auto; padding: 0 16px; height: 60px; display: flex; align-items: center; gap: 20px; }
-.brand { font-size: 19px; font-weight: 800; color: var(--primary); white-space: nowrap; }
-.nav { display: flex; gap: 4px; flex: 1; }
-.nav button { border: 0; background: transparent; padding: 8px 14px; border-radius: 8px; font-size: 15px; color: var(--muted); cursor: pointer; }
+.topbar-inner { max-width: 860px; margin: 0 auto; padding: 0 16px; height: 60px; display: flex; align-items: center; gap: 14px; min-width: 0; }
+.brand { font-size: 19px; font-weight: 800; color: var(--primary); white-space: nowrap; flex: none; }
+.nav { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
+.nav button { border: 0; background: transparent; padding: 8px 11px; border-radius: 8px; font-size: 14px; color: var(--muted); cursor: pointer; white-space: nowrap; flex: none; }
 .nav button:hover { background: #f3f4f6; }
 .nav button.active { background: #eff6ff; color: var(--primary); font-weight: 700; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; background: var(--danger); color: #fff; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; vertical-align: 1px; }
-.user-area { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.user-area { display: flex; align-items: center; gap: 6px; font-size: 14px; flex: none; max-width: 170px; overflow: hidden; white-space: nowrap; }
+.user-area > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .container { max-width: 860px; margin: 24px auto 60px; padding: 0 16px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
@@ -109,10 +111,10 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 /* ---- 头像 / 徽章 ---- */
 .avatar.clickable { cursor: pointer; transition: transform .12s, box-shadow .12s; }
 .avatar.clickable:hover { transform: scale(1.06); box-shadow: 0 0 0 2px var(--primary); }
-.badge-admin { display: inline-block; background: linear-gradient(135deg,#ff6a3d,#e11d48); color: #fff; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 5px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; box-shadow: 0 1px 4px rgba(225,29,72,.3); letter-spacing: .5px; }
-.badge-gold { display: inline-flex; align-items: center; gap: 3px; background: linear-gradient(135deg,#ffd76e,#f5a623); color: #6b4200; font-size: 10px; font-weight: 800; padding: 1px 7px; border-radius: 10px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
-.badge-gold i { font-style: normal; font-weight: 600; }
-.badge-gold::first-letter { font-size: 12px; }
+.badge-admin { display: inline-block; background: #e0f2fe; color: #0369a1; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; margin-left: 5px; vertical-align: 1px; white-space: nowrap; border: 1px solid #bae6fd; }
+.badge-gold { display: inline-flex; align-items: center; gap: 3px; background: linear-gradient(135deg,#ffd76e,#f5a623); color: #6b4200; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 10px; margin-left: 5px; vertical-align: 1px; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.badge-gold i { font-style: normal; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge-gold::first-letter { font-size: 11px; }
 .reg-no { display: inline-block; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 5px; margin-right: 8px; vertical-align: 2px; }
 .bio-line { margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 14px; cursor: pointer; word-break: break-word; }
 .muted { color: var(--muted); }
@@ -143,8 +145,10 @@ textarea:focus, input:focus { outline: none; border-color: var(--primary); }
 
 @media (max-width: 600px) {
   .topbar-inner { gap: 8px; padding: 0 10px; }
-  .brand { font-size: 16px; }
-  .nav button { padding: 8px 9px; font-size: 14px; }
+  .brand { font-size: 15px; }
+  .nav button { padding: 7px 8px; font-size: 13px; }
+  .user-area { max-width: 92px; }
+  .user-area > span { max-width: 52px; }
   .detail-title { font-size: 23px; }
   .post-title { font-size: 19px; }
 }
